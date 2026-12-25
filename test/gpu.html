@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>opencv on the GPU</title>
+    <link rel="stylesheet" href="../demo/style.css" />
+    <style>
+      table { width: 100%; border-collapse: collapse; margin: 1rem 0 2rem; font-variant-numeric: tabular-nums; }
+      th, td { padding: 0.3rem 0.5rem; border-bottom: 1px solid color-mix(in srgb, currentColor 20%, transparent); text-align: right; }
+      :is(th, td):first-child { text-align: left; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>opencv on the GPU</h1>
+      <p id="status" role="status">Comparing…</p>
+      <h2>Same pixels as the normal version?</h2>
+      <table id="checks"><tr><th>Bilateral filter</th><th>Pixels off by 1</th><th>Largest difference</th><th></th></tr></table>
+      <h2>Time in milliseconds</h2>
+      <table id="times"><tr><th>Picture</th><th>Normal</th><th>GPU</th><th>Faster</th></tr></table>
+    </main>
+    <script type="module" src="./gpu-page.ts"></script>
+  </body>
+</html>

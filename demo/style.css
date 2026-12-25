@@ -1,0 +1,12 @@
+:root { color-scheme: light dark; font: 16px/1.5 system-ui, sans-serif; }
+body { margin: 0; }
+main { max-width: 44rem; margin: 0 auto; padding: 2rem 1rem; }
+h1 { margin: 0; font-size: 1.5rem; }
+.controls, #steps { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+.controls { justify-content: space-between; }
+button, .file { padding: 0.4rem 0.8rem; border: 1px solid GrayText; border-radius: 0.4rem; background: Canvas; color: CanvasText; font: inherit; cursor: pointer; }
+button[aria-pressed='true'] { background: CanvasText; color: Canvas; }
+.file input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.file:focus-within, button:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
+pre { overflow-x: auto; margin: 1rem 0; font-size: 0.9rem; }
+canvas { display: block; max-width: 100%; max-height: 70vh; border-radius: 0.4rem; }

@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>opencv demo</title>
+    <link rel="stylesheet" href="./demo/style.css" />
+  </head>
+  <body>
+    <main>
+      <h1>opencv demo</h1>
+      <p>Pick a step to run it on the picture below, or open a picture of your own.</p>
+      <div class="controls">
+        <div id="steps" role="group" aria-label="Step"></div>
+        <label class="file">Open a picture <input id="file" type="file" accept="image/*" /></label>
+      </div>
+      <pre><code id="code"></code></pre>
+      <canvas id="result" role="img" aria-label="Result"></canvas>
+      <p id="status" role="status"></p>
+    </main>
+    <script type="module" src="./demo/main.ts"></script>
+  </body>
+</html>

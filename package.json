@@ -1,0 +1,20 @@
+{
+  "name": "opencv",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@opencvjs/web": "^5.0.0-release.2"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
+  },
+  "scripts": {
+    "dev": "vite",
+    "test": "tsc && node --test 'test/*.test.ts'",
+    "generate": "node scripts/generate.mjs"
+  },
+  "exports": "./src/index.ts"
+}

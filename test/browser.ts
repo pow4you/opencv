@@ -1,0 +1,40 @@
+// Gives Node the two browser features the library needs: a real worker thread and ImageData.
+import { Worker as Thread } from 'node:worker_threads'
+
+export let workersStarted = 0
+
+class NodeWorker {
+  onmessage?: (event: { data: unknown }) => void
+  onerror?: (event: { message: string }) => void
+  #thread: Thread
+
+  constructor(url: URL) {
+    workersStarted++
+    this.#thread = new Thread(new URL('./browser-worker.ts', import.meta.url), { workerData: url.href })
+    this.#thread.on('message', (data) => this.onmessage?.({ data }))
+    this.#thread.on('error', (error: Error) => this.onerror?.(error))
+    this.#thread.unref()
+  }
+
+  postMessage(message: unknown): void {
+    // Keep Node alive only while an answer is on its way.
+    this.#thread.ref()
+    this.#thread.once('message', () => this.#thread.unref())
+    this.#thread.postMessage(message)
+  }
+}
+
+class NodeImageData {
+  data: Uint8ClampedArray
+  width: number
+  height: number
+
+  constructor(data: Uint8ClampedArray, width: number, height = data.length / 4 / width) {
+    if (data.length !== width * height * 4) throw new Error('ImageData: size does not match its pixels')
+    this.data = data
+    this.width = width
+    this.height = height
+  }
+}
+
+Object.assign(globalThis, { Worker: NodeWorker, ImageData: NodeImageData })
