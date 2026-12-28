@@ -1,6 +1,7 @@
 import { workersStarted } from './browser.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { Engine } from '../src/engine.ts'
 import * as cv from '../src/index.ts'
 
 const pixels = (...rgba: number[]) => new ImageData(Uint8ClampedArray.from(rgba), rgba.length / 4)
@@ -115,6 +116,34 @@ test('memory never runs out, and nothing has to be freed', async () => {
     images.push(image)
   }
   assert.deepEqual(await cv.minMaxLoc(images[0].gray()).then((r) => r.maxVal), 1)
+})
+
+test('a huge image still fits after many small ones', async () => {
+  // It takes nearly all of the memory, so it only fits without the small ones that OpenCV remembers.
+  const dot = await cv.imread(plain(1, 1, 7))
+  const small = Array.from({ length: 125 }, () => dot.resize([1024, 340]))
+  await Promise.all(small.map((image) => image.shape()))
+  assert.deepEqual(await dot.resize([17800, 17800]).shape(), [17800, 17800, 3])
+  assert.deepEqual(await small[0].at(0, 0).toArray(), [[7, 7, 7]])
+})
+
+test('working on many photos takes little memory', async () => {
+  // Phones close a page that takes too much.
+  let memory: WebAssembly.Memory | undefined
+  const { instantiate } = WebAssembly
+  WebAssembly.instantiate = (async (module: WebAssembly.Module, imports: WebAssembly.Imports) => {
+    const instance = await instantiate(module, imports)
+    memory = Object.values(instance.exports).find((value) => value instanceof WebAssembly.Memory)
+    return instance
+  }) as typeof instantiate
+  const engine = await Engine.start().finally(() => { WebAssembly.instantiate = instantiate })
+  const [width, height] = [4032, 3024], photo = { pixels: new Blob([new Uint8Array(width * height * 4)]), width, height }
+  for (let id = 0; id < 60; id += 3) {
+    const steps = [{ id, fn: 'imread', args: [photo] }, { id: id + 1, fn: 'gray', args: [{ step: id, out: 0 }] }, { id: id + 2, fn: 'GaussianBlur', args: [{ step: id + 1, out: 0 }, [5, 5], 0] }]
+    assert.deepEqual(await engine.run({ id, want: 'shape', ref: { step: id + 2, out: 0 }, steps, optimized: false }), [height, width])
+  }
+  const used = memory!.buffer.byteLength / 2 ** 20
+  assert.ok(used < 400, `OpenCV takes ${used} MB`)
 })
 
 test('an image that can never fit gives an error, and the next call works', async () => {

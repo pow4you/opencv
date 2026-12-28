@@ -15,8 +15,11 @@ interface Result { values: unknown[]; bytes: number; learns?: boolean }
 interface Disposable { delete(): void }
 const isDisposable = (value: unknown): value is Disposable => typeof (value as Disposable | undefined)?.delete === 'function'
 
-/** OpenCV can hold 1 GB. Remembering at most half of it leaves room for the step being run. */
-const MEMORY = 512 * 2 ** 20
+/**
+ * How much to remember. This is enough for a few steps with a photo of 12 megapixels. OpenCV can hold 1 GB,
+ * but its memory never shrinks, and phones close a page that takes too much.
+ */
+const MEMORY = 128 * 2 ** 20
 
 /** The objects that have learned something. If one of them isn't in the engine, it was lost in an error. */
 const taught = new Set<number>()
@@ -32,6 +35,8 @@ const tripFor = ({ width, height, channels }: Shape): number => 0.5 + (width * h
  */
 export class Engine {
   healthy = true
+  /** It stopped because there was no room for something. */
+  full = false
   #cv: OpenCV
   #lastError: () => string | undefined
   /** From least to most recently used. */
@@ -88,6 +93,7 @@ export class Engine {
       if (!stopped) throw new Error(`${current}: ${(error as Error).message}`)
       const cause = this.#lastError() ?? reasonFor(error)
       const problem = explainModel(current, cause, this.#args) ?? explain(this.#cv, cause, this.#given)
+      this.full = problem === outOfMemory
       throw new Error(`${current}: ${problem}`, { cause })
     }
   }

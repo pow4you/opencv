@@ -44,14 +44,19 @@ async function run(request: Request): Promise<unknown> {
 }
 
 async function runWith(kind: 'normal' | 'models', request: Request): Promise<unknown> {
+  const isNew = !engines[kind]
   engines[kind] ??= Engine.start({ withModels: kind === 'models' })
   let engine: Engine | undefined
   try {
     engine = await engines[kind]
     return await engine.run(request)
+  } catch (error) {
+    // Earlier images can leave the free memory in pieces that are too small for a large one. It may fit in a fresh copy.
+    if (isNew || !engine?.full || request.steps.some((step) => step.learns)) throw error
   } finally {
     // An error inside OpenCV leaves its memory in an unknown state. Every request
     // has all the steps to start over, so the next one simply gets a fresh copy of OpenCV.
     if (!engine?.healthy) engines[kind] = undefined
   }
+  return runWith(kind, request)
 }
