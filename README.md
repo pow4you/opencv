@@ -85,6 +85,15 @@ for (const [x, y, width, height] of await faces.toArray()) console.log(x, y, wid
 
 Shrink large photos first, like here. 640 × 480 takes less than 0.1 seconds, but a photo of 4000 × 3000 needs more memory than OpenCV has.
 
+[DocAligner](https://github.com/DocsaidLab/DocAligner) finds the corners of a document. With those, OpenCV can straighten the page:
+
+```js
+const page = [[0, 0], [600, 0], [600, 800], [0, 800]]
+const flat = img.warpPerspective(cv.getPerspectiveTransform(corners, page), [600, 800])
+```
+
+[demo/document.ts](demo/document.ts) has all of it, and a way to find the corners without a model. `/demo/document.html` on the demo server compares them. On its pictures, most of which are generated, OpenCV alone takes less than 0.05 seconds instead of 0.24 and is a few pixels more exact, but only if the page stands out from what's behind it. The model also finds a pale page on a pale table or a card in a hand, and it knows when there is no document. Together they are the best of both: the model finds the page, and OpenCV looks for its exact edges close to that. On 60 other generated pictures of about 1280 × 960, the farthest corner was typically 1.3 pixels off instead of 4.9, for a few more milliseconds. A thick dark frame around the page still fools the model, which then takes the inside of the frame.
+
 If a call is wrong, its promise fails with an error that says why. OpenCV's own words are in the error's `cause`.
 
 ```js
