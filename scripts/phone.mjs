@@ -14,6 +14,9 @@ const outDir = `${folder}/page`, reports = `${folder}/reports`
 const port = 5180
 const addresses = Object.values(networkInterfaces()).flat().filter(({ family, internal }) => family === 'IPv4' && !internal).map(({ address }) => address)
 
+/** Anyone on the network can send a report, so leave out the characters that control a terminal. */
+const printable = (text) => String(text).slice(0, 300).replace(/\p{C}/gu, '')
+
 /** Keeps the last report of every phone, by its address. */
 const receive = {
   name: 'phone-reports',
@@ -27,7 +30,7 @@ const receive = {
           const report = JSON.parse(text)
           const from = request.socket.remoteAddress.replace(/[^\w.]/g, '-')
           writeFileSync(`${reports}/${from}.json`, JSON.stringify(report, null, 2))
-          console.log(from, report.now ? `now: ${report.now}` : report.steps?.at(-1)?.join(': '))
+          console.log(from, printable(report.now ? `now: ${report.now}` : report.steps?.at(-1)?.join(': ')))
         } catch {
           console.log('A report could not be read')
         }
