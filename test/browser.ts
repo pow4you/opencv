@@ -7,19 +7,25 @@ class NodeWorker {
   onmessage?: (event: { data: unknown }) => void
   onerror?: (event: { message: string }) => void
   #thread: Thread
+  #waiting = 0
 
   constructor(url: URL) {
     workersStarted++
     this.#thread = new Thread(new URL('./browser-worker.ts', import.meta.url), { workerData: url.href })
-    this.#thread.on('message', (data) => this.onmessage?.({ data }))
+    this.#thread.on('message', (data) => {
+      if (--this.#waiting === 0) this.#thread.unref()
+      this.onmessage?.({ data })
+    })
     this.#thread.on('error', (error: Error) => this.onerror?.(error))
     this.#thread.unref()
   }
 
-  postMessage(message: unknown): void {
+  postMessage(message: object): void {
     // Keep Node alive only while an answer is on its way.
-    this.#thread.ref()
-    this.#thread.once('message', () => this.#thread.unref())
+    if ('id' in message) {
+      this.#waiting++
+      this.#thread.ref()
+    }
     this.#thread.postMessage(message)
   }
 }

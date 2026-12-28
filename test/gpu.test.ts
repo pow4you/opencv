@@ -23,11 +23,12 @@ async function filter(size: number, optimized = true): Promise<number[][]> {
   }) as Promise<number[][]>
 }
 
-for (const [problem, answer] of Object.entries({
+const problems: Record<string, () => Promise<unknown>> = {
   'there is no graphics card': async () => null,
   'the driver fails': async () => { throw new Error('driver crashed') },
   'the card can not be opened': async () => ({ limits: {}, requestDevice: async () => { throw new Error('no device') } }),
-})) {
+}
+for (const [problem, answer] of Object.entries(problems)) {
   test(`the normal version takes over when ${problem}`, async () => {
     requestAdapter = answer
     const result = await filter(1000)

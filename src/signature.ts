@@ -5,12 +5,12 @@ export interface Param {
   type: string
   way: 'in' | 'out' | 'inout'
   optional: boolean
-  /** Used when a later argument is given and this one is not. */
-  fallback?: number
+  /** Used when this one is not given, but the build needs it. */
+  fallback?: unknown
 }
 
 export interface Signature {
-  /** The function's name in the OpenCV build, which numbers its overloads. */
+  /** The name in the OpenCV build, which numbers overloads. "+" is for a class to make one of, and "." for a method. */
   call: string
   inputs: Param[]
   params: Param[]
@@ -33,7 +33,7 @@ function parse(line: string): Signature {
   const [call, ...rest] = head.split(' ')
   const params = rest.map((text): Param => {
     const [, way, name, optional, type, fallback] = text.match(/^([<>]*)(\w+)(\??):(\w+)(?:=(.+))?$/)!
-    return { name, type, way: ways[way as keyof typeof ways], optional: optional === '?', fallback: fallback ? Number(fallback) : undefined }
+    return { name, type, way: ways[way as keyof typeof ways], optional: optional === '?', fallback: fallback && JSON.parse(fallback) }
   })
   const inputs = params.filter((p) => p.way !== 'out')
   const outputs = params.filter((p) => p.way !== 'in').map((p) => p.type)

@@ -3,6 +3,7 @@ import { wrap, type Image } from '../image.ts'
 import type {
   Circle, DMatch, InputArray, KeyPoint, MinMaxLoc, Moments, Point, PointLike, Rect, RectLike, RotatedRect, RotatedRectLike, ScalarLike, SizeLike, TermCriteriaLike,
 } from '../types.ts'
+import type { Dictionary, UsacParams } from './classes.ts'
 
 export const CamShift = wrap('CamShift') as (probImage: InputArray, window: RectLike, criteria: TermCriteriaLike) => Promise<[RotatedRect, Rect]>
 /** The function finds edges in the input image and marks them in the output map edges using the Canny algorithm. */
@@ -126,7 +127,10 @@ export const ellipse = wrap('ellipse') as {
 export const ellipse2Poly = wrap('ellipse2Poly') as (center: PointLike, axes: SizeLike, angle: number, arcStart: number, arcEnd: number, delta: number) => Promise<Point[]>
 export const equalizeHist = wrap('equalizeHist') as (src: InputArray) => Image
 export const erode = wrap('erode') as (src: InputArray, kernel: InputArray, anchor?: PointLike, iterations?: number, borderType?: number, borderValue?: ScalarLike) => Image
-export const estimateAffine2D = wrap('estimateAffine2D') as (from: InputArray, to: InputArray, method?: number, ransacReprojThreshold?: number, maxIters?: number, confidence?: number, refineIters?: number) => Promise<[Image, Image]>
+export const estimateAffine2D = wrap('estimateAffine2D') as {
+  (from: InputArray, to: InputArray, method?: number, ransacReprojThreshold?: number, maxIters?: number, confidence?: number, refineIters?: number): Promise<[Image, Image]>
+  (pts1: InputArray, pts2: InputArray, params: Partial<UsacParams>): Promise<[Image, Image]>
+}
 export const exp = wrap('exp') as (src: InputArray) => Image
 /** The function [cv::fillConvexPoly] draws a filled convex polygon. */
 export const fillConvexPoly = wrap('fillConvexPoly') as (img: InputArray, points: InputArray, color: ScalarLike, lineType?: number, shift?: number) => Image
@@ -137,7 +141,10 @@ export const filter2D = wrap('filter2D') as (src: InputArray, ddepth: number, ke
 /** The function retrieves contours from the binary image using the algorithm Suzuki85 . */
 export const findContours = wrap('findContours') as (image: InputArray, mode: number, method: number, offset?: PointLike) => Promise<[Point[][], Image]>
 export const findContoursLinkRuns = wrap('findContoursLinkRuns') as (image: InputArray) => Promise<[Point[][], Image]>
-export const findHomography = wrap('findHomography') as (srcPoints: InputArray, dstPoints: InputArray, method?: number, ransacReprojThreshold?: number, maxIters?: number, confidence?: number) => Promise<[Image, Image]>
+export const findHomography = wrap('findHomography') as {
+  (srcPoints: InputArray, dstPoints: InputArray, method?: number, ransacReprojThreshold?: number, maxIters?: number, confidence?: number): Promise<[Image, Image]>
+  (srcPoints: InputArray, dstPoints: InputArray, params: Partial<UsacParams>): Promise<[Image, Image]>
+}
 export const findTransformECC = wrap('findTransformECC') as {
   (templateImage: InputArray, inputImage: InputArray, warpMatrix: InputArray, motionType: number, criteria: TermCriteriaLike, inputMask: InputArray, gaussFiltSize: number): Promise<[number, Image]>
   (templateImage: InputArray, inputImage: InputArray, warpMatrix: InputArray, motionType?: number, criteria?: TermCriteriaLike, inputMask?: InputArray): Promise<[number, Image]>
@@ -157,6 +164,7 @@ export const flip = wrap('flip') as (src: InputArray, flipCode: number) => Image
 export const floodFill = wrap('floodFill') as (image: InputArray, mask: InputArray, seedPoint: PointLike, newVal: ScalarLike, loDiff?: ScalarLike, upDiff?: ScalarLike, flags?: number) => Promise<[number, Image, Image, Rect]>
 /** The function [cv::gemm] performs generalized matrix multiplication similar to the gemm functions in BLAS level 3. */
 export const gemm = wrap('gemm') as (src1: InputArray, src2: InputArray, alpha: number, src3: InputArray, beta: number, flags?: number) => Image
+export const generateImageMarker = wrap('generateImageMarker') as (dictionary: Dictionary, id: number, sidePixels: number, borderBits?: number) => Image
 export const getAffineTransform = wrap('getAffineTransform') as (src: InputArray, dst: InputArray) => Image
 /** Returned value is raw cmake output including version control system revision, compiler version, compiler flags, enabled modules and third party libraries, etc. */
 export const getBuildInformation = wrap('getBuildInformation') as () => Promise<string>
@@ -266,7 +274,10 @@ export const solve = wrap('solve') as (src1: InputArray, src2: InputArray, flags
 /** P3P methods (SOLVEPNP_P3P, SOLVEPNP_AP3P): need 4 input points to return a unique solution. SOLVEPNP_IPPE Input points must be >= 4 and object points must be coplanar. SOLVEPNP_IPPE_SQUARE Special case suitable for marker pose estimation. */
 export const solvePnP = wrap('solvePnP') as (objectPoints: InputArray, imagePoints: InputArray, cameraMatrix: InputArray, distCoeffs: InputArray, useExtrinsicGuess?: boolean, flags?: number) => Promise<[boolean, Image, Image]>
 /** The function estimates an object pose given a set of object points, their corresponding image projections, as well as the camera matrix and the distortion coefficients. */
-export const solvePnPRansac = wrap('solvePnPRansac') as (objectPoints: InputArray, imagePoints: InputArray, cameraMatrix: InputArray, distCoeffs: InputArray, useExtrinsicGuess?: boolean, iterationsCount?: number, reprojectionError?: number, confidence?: number, flags?: number) => Promise<[boolean, Image, Image, Image]>
+export const solvePnPRansac = wrap('solvePnPRansac') as {
+  (objectPoints: InputArray, imagePoints: InputArray, cameraMatrix: InputArray, distCoeffs: InputArray, useExtrinsicGuess?: boolean, iterationsCount?: number, reprojectionError?: number, confidence?: number, flags?: number): Promise<[boolean, Image, Image, Image]>
+  (objectPoints: InputArray, imagePoints: InputArray, cameraMatrix: InputArray, distCoeffs: InputArray, params?: Partial<UsacParams>): Promise<[boolean, Image, Image, Image, Image]>
+}
 /** The function refines the object pose given at least 3 object points, their corresponding image projections, an initial solution for the rotation and translation vector, as well as the camera matrix and the distortion coefficients. */
 export const solvePnPRefineLM = wrap('solvePnPRefineLM') as (objectPoints: InputArray, imagePoints: InputArray, cameraMatrix: InputArray, distCoeffs: InputArray, rvec: InputArray, tvec: InputArray, criteria?: TermCriteriaLike) => Promise<[Image, Image]>
 export const solvePoly = wrap('solvePoly') as (coeffs: InputArray, maxIters?: number) => Promise<[number, Image]>
@@ -399,6 +410,7 @@ export interface ImageMethods {
   equalizeHist(): Image
   erode(kernel: InputArray, anchor?: PointLike, iterations?: number, borderType?: number, borderValue?: ScalarLike): Image
   estimateAffine2D(to: InputArray, method?: number, ransacReprojThreshold?: number, maxIters?: number, confidence?: number, refineIters?: number): Promise<[Image, Image]>
+  estimateAffine2D(pts2: InputArray, params: Partial<UsacParams>): Promise<[Image, Image]>
   exp(): Image
   /** The function [cv::fillConvexPoly] draws a filled convex polygon. */
   fillConvexPoly(points: InputArray, color: ScalarLike, lineType?: number, shift?: number): Image
@@ -410,6 +422,7 @@ export interface ImageMethods {
   findContours(mode: number, method: number, offset?: PointLike): Promise<[Point[][], Image]>
   findContoursLinkRuns(): Promise<[Point[][], Image]>
   findHomography(dstPoints: InputArray, method?: number, ransacReprojThreshold?: number, maxIters?: number, confidence?: number): Promise<[Image, Image]>
+  findHomography(dstPoints: InputArray, params: Partial<UsacParams>): Promise<[Image, Image]>
   findTransformECC(inputImage: InputArray, warpMatrix: InputArray, motionType: number, criteria: TermCriteriaLike, inputMask: InputArray, gaussFiltSize: number): Promise<[number, Image]>
   findTransformECC(inputImage: InputArray, warpMatrix: InputArray, motionType?: number, criteria?: TermCriteriaLike, inputMask?: InputArray): Promise<[number, Image]>
   /** Computes the undistortion and rectification maps for the image transform using remap. */
@@ -517,6 +530,8 @@ export interface ImageMethods {
   solvePnP(imagePoints: InputArray, cameraMatrix: InputArray, distCoeffs: InputArray, useExtrinsicGuess?: boolean, flags?: number): Promise<[boolean, Image, Image]>
   /** The function estimates an object pose given a set of object points, their corresponding image projections, as well as the camera matrix and the distortion coefficients. */
   solvePnPRansac(imagePoints: InputArray, cameraMatrix: InputArray, distCoeffs: InputArray, useExtrinsicGuess?: boolean, iterationsCount?: number, reprojectionError?: number, confidence?: number, flags?: number): Promise<[boolean, Image, Image, Image]>
+  /** The function estimates an object pose given a set of object points, their corresponding image projections, as well as the camera matrix and the distortion coefficients. */
+  solvePnPRansac(imagePoints: InputArray, cameraMatrix: InputArray, distCoeffs: InputArray, params?: Partial<UsacParams>): Promise<[boolean, Image, Image, Image, Image]>
   /** The function refines the object pose given at least 3 object points, their corresponding image projections, an initial solution for the rotation and translation vector, as well as the camera matrix and the distortion coefficients. */
   solvePnPRefineLM(imagePoints: InputArray, cameraMatrix: InputArray, distCoeffs: InputArray, rvec: InputArray, tvec: InputArray, criteria?: TermCriteriaLike): Promise<[Image, Image]>
   solvePoly(maxIters?: number): Promise<[number, Image]>

@@ -1,4 +1,4 @@
-import type { Reply, Request } from './types.ts'
+import type { Forget, Reply, Request } from './types.ts'
 
 const waiting = new Map<number, { resolve(value: unknown): void; reject(error: Error): void }>()
 let worker: Worker | undefined
@@ -10,6 +10,11 @@ export function ask(question: Omit<Request, 'id'>): Promise<unknown> {
     start().postMessage({ id, ...question } satisfies Request)
     waiting.set(id, { resolve, reject })
   })
+}
+
+/** Let the worker free an object that the page no longer uses. */
+export function forget(id: number): void {
+  worker?.postMessage({ forget: id } satisfies Forget)
 }
 
 // The worker, and OpenCV with it, loads when it is first needed.

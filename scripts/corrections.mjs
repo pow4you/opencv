@@ -13,10 +13,9 @@ export const internal = [
 /** Public, but this build can't return the clipped points, which are the reason to call it. */
 export const broken = ['clipLine']
 
-/** Public, but useless until classes such as dnn_Net and aruco_Dictionary are wrapped. */
-export const needsClasses = [
-  'estimateAffine2D1', 'findHomography1', 'solvePnPRansac1', 'putText1',
-  'extendDictionary', 'generateImageMarker', 'getPredefinedDictionary', 'blobFromImage',
+/** Public, but these need a font or a neural network from a file, which can't be loaded yet. */
+export const needsFiles = [
+  'putText1', 'blobFromImage',
   'readNet', 'readNet1', 'readNetFromONNX', 'readNetFromONNX1', 'readNetFromTFLite',
   'readNetFromTFLite1', 'readNetFromTensorflow', 'readNetFromTensorflow1',
 ]
@@ -28,9 +27,12 @@ export const overloads = {
   divide: ['divide1', 'divide'],
   drawMatches: ['drawMatches1', 'drawMatches'],
   ellipse: ['ellipse', 'ellipse1'],
+  estimateAffine2D: ['estimateAffine2D', 'estimateAffine2D1'],
+  findHomography: ['findHomography', 'findHomography1'],
   findTransformECC: ['findTransformECC', 'findTransformECC1'],
   norm: ['norm', 'norm1'],
   rectangle: ['rectangle', 'rectangle1'],
+  solvePnPRansac: ['solvePnPRansac', 'solvePnPRansac1'],
 }
 
 /** Signatures that are missing from the type files, or wrong in them. */
@@ -53,6 +55,12 @@ export const signatures = {
   drawMatchesKnn: 'img1:Mat keypoints1:KeyPointVector img2:Mat keypoints2:KeyPointVector matches1to2:DMatchVectorVector <>outImg:Mat matchColor?:Scalar singlePointColor?:Scalar matchesMask?:CharVectorVector flags?:Flags',
   ellipse1: '<>img:Mat box:RotatedRect color:Scalar thickness?:int lineType?:int',
   ellipse2Poly: 'center:Point axes:Size angle:int arcStart:int arcEnd:int delta:int >pts:PointVector',
+  estimateAffine2D1: 'pts1:Mat pts2:Mat >inliers:Mat params:UsacParams -> Mat',
+  extendDictionary: 'nMarkers:int markerSize:int baseDictionary?:Dictionary randomSeed?:int -> Dictionary',
+  findHomography1: 'srcPoints:Mat dstPoints:Mat >mask:Mat params:UsacParams -> Mat',
+  generateImageMarker: 'dictionary:Dictionary id:int sidePixels:int >img:Mat borderBits?:int',
+  getPredefinedDictionary: 'dict:int -> Dictionary',
+  solvePnPRansac1: 'objectPoints:Mat imagePoints:Mat <>cameraMatrix:Mat distCoeffs:Mat >rvec:Mat >tvec:Mat >inliers:Mat params?:UsacParams -> bool',
   findContoursLinkRuns: 'image:Mat >contours:MatVector >hierarchy:Mat',
   findTransformECC1: 'templateImage:Mat inputImage:Mat <>warpMatrix:Mat motionType?:int criteria?:TermCriteria inputMask?:Mat -> double',
   fisheye_projectPoints: 'objectPoints:Mat >imagePoints:Mat rvec:Mat tvec:Mat K:Mat D:Mat alpha?:double >jacobian?:Mat',

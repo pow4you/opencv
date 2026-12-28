@@ -20,7 +20,7 @@ function picture(width: number, height: number): ImageData {
   return image
 }
 
-const settings = [
+const settings: { size: [width: number, height: number]; filter: [d: number, sigmaColor: number, sigmaSpace: number] }[] = [
   { size: [640, 480], filter: [9, 75, 75] },
   { size: [641, 479], filter: [5, 30, 10] },
   { size: [333, 777], filter: [15, 120, 40] },
@@ -28,7 +28,7 @@ const settings = [
   { size: [257, 100], filter: [1, 10, 10] },
   { size: [64, 65], filter: [25, 200, 100] },
   { size: [31, 9], filter: [9, 5, 2] },
-] as const
+]
 
 async function compare(gpu: GPU): Promise<boolean> {
   let good = true

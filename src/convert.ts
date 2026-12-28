@@ -1,3 +1,4 @@
+import { classes, settings } from './generated/signatures.ts'
 import type { Mat, OpenCV } from './opencv.ts'
 import type { Param } from './signature.ts'
 
@@ -12,7 +13,9 @@ const isPoint = (v: unknown) => isNumbers(v, 2) || (isObject(v) && 'x' in v && !
 const isSize = (v: unknown) => typeof v === 'number' || isNumbers(v, 2) || (isObject(v) && 'width' in v && !('x' in v))
 const isList = (v: unknown) => Array.isArray(v)
 // By the time these run, images have been swapped for the Mats they stand for.
-const isMatrix = (v: unknown) => typeof v !== 'string' && typeof v !== 'boolean' && v !== undefined
+const isMat = (v: unknown): v is Mat => isObject(v) && 'mat_clone' in v
+const isMatrix = (v: unknown) => typeof v !== 'string' && typeof v !== 'boolean' && v !== undefined && !(Array.isArray(v) && v.some(isMat))
+const isListOfLists = (v: unknown) => Array.isArray(v) && v.every(Array.isArray)
 
 /** What each type accepts, both as a check and in words. */
 const accepts: Record<string, [check: (v: unknown) => boolean, words: string]> = {
@@ -34,16 +37,25 @@ const accepts: Record<string, [check: (v: unknown) => boolean, words: string]> =
   ByteMat: [isMatrix, 'an image or numbers'],
   MatVector: [isList, 'a list of images'],
   IntMatVector: [isList, 'a list of images or points'],
+  Contours: [isList, 'a list of lists of points'],
   KeyPointVector: [isList, 'a list of keypoints'],
+  KeyPointVectorVector: [isListOfLists, 'a list of lists of keypoints'],
   DMatchVector: [isList, 'a list of matches'],
   DMatchVectorVector: [isList, 'a list of lists of matches'],
   CharVectorVector: [isList, 'a list of lists of numbers'],
 }
 
-export const fits = ({ type, optional }: Param, value: unknown): boolean => (value === undefined ? optional : accepts[type][0](value))
+for (const name of Object.keys(settings)) accepts[name] = [(v) => isObject(v), `settings like { ${name === 'UsacParams' ? 'threshold: 2' : 'name: value'} }`]
 
-export function checkArgument(param: Param, value: unknown): void {
-  if (!fits(param, value)) throw new Error(`${param.name} ${value === undefined ? 'is missing. It' : ''} should be ${accepts[param.type][1]}`.replace('  ', ' '))
+export function fits(cv: OpenCV, { type, optional }: Param, value: unknown): boolean {
+  if (value === undefined) return optional
+  return type in classes ? value instanceof cv[classes[type]] : accepts[type][0](value)
+}
+
+export function checkArgument(cv: OpenCV, param: Param, value: unknown): void {
+  if (fits(cv, param, value)) return
+  const wanted = param.type in classes ? `a ${param.type}` : accepts[param.type][1]
+  throw new Error(value === undefined ? `${param.name} is missing. It should be ${wanted}` : `${param.name} should be ${wanted}`)
 }
 
 const toPoint = (v: any) => (Array.isArray(v) ? { x: v[0], y: v[1] } : v)
@@ -58,6 +70,7 @@ export function toOpenCV(cv: OpenCV, type: string, value: any, used: Disposables
     for (const item of items) vector.push_back(item)
     return vector
   }
+  if (type in settings) return keep(toSettings(cv, type, value, used))
   switch (type) {
     case 'Point': return toPoint(value)
     case 'Size': return toSize(value)
@@ -71,13 +84,47 @@ export function toOpenCV(cv: OpenCV, type: string, value: any, used: Disposables
     case 'Flags': return { value }
     case 'Mat': case 'IntMat': case 'ByteMat': return value instanceof cv.Mat ? value : keep(toMat(cv, value, type))
     case 'MatVector': case 'IntMatVector': return list('MatVector', value.map((item: unknown) => toOpenCV(cv, type.replace('Vector', ''), item, used)))
+    case 'Contours': return toOpenCV(cv, 'MatVector', value, used)
     case 'KeyPointVector': return list(type, value.map((k: Fields) => ({ angle: -1, response: 0, octave: 0, class_id: -1, ...k, pt: toPoint(k.pt) })))
+    case 'KeyPointVectorVector': return list(type, value.map((item: unknown) => toOpenCV(cv, 'KeyPointVector', item, used)))
     case 'DMatchVector': return list(type, value.map((m: Fields) => ({ imgIdx: -1, ...m })))
     case 'DMatchVectorVector': return list(type, value.map((item: unknown) => toOpenCV(cv, 'DMatchVector', item, used)))
     case 'CharVectorVector': return list(type, value.map((item: number[]) => list('CharVector', item)))
     default: return value
   }
 }
+
+/** OpenCV's own choice for every setting, for the groups that can't be made from nothing. */
+const defaults: Record<string, (cv: OpenCV) => unknown> = {
+  RefineParameters: (cv) => new cv.aruco_RefineParameters(10, 3, true),
+  SimpleBlobDetector_Params: (cv) => {
+    const detector = new cv.SimpleBlobDetector()
+    try { return detector.getParams() } finally { detector.delete() }
+  },
+}
+
+function toSettings(cv: OpenCV, type: string, chosen: Fields, used: Disposables): { delete(): void } {
+  const made: any = type in defaults ? defaults[type](cv) : new cv[settings[type]]()
+  const names = settingsIn(made)
+  for (const [name, value] of Object.entries(chosen)) {
+    if (value === undefined) continue
+    if (!names.includes(name)) {
+      made.delete()
+      throw new Error(`there is no setting called ${name}, only ${names.join(', ')}`)
+    }
+    const matrix = isMat(made[name])
+    const kind = typeof made[name]
+    if (matrix ? !isMatrix(value) : typeof value !== kind) {
+      made.delete()
+      throw new Error(`${name} should be ${matrix ? 'an image or numbers' : kind === 'boolean' ? 'true or false' : 'a number'}`)
+    }
+    made[name] = matrix ? toOpenCV(cv, 'Mat', value, used) : value
+  }
+  return made
+}
+
+const settingsIn = (made: object): string[] =>
+  Object.entries(Object.getOwnPropertyDescriptors(Object.getPrototypeOf(made))).filter(([, { get }]) => get).map(([name]) => name)
 
 /** Plain numbers become a matrix the way they do in numpy: rows, then columns, then channels. */
 function toMat(cv: OpenCV, value: any, type: string): Mat {
@@ -153,15 +200,25 @@ export function toPixels(cv: OpenCV, mat: Mat): { data: Uint8ClampedArray; width
   }
 }
 
-/** Turn anything that is not an image into plain JavaScript values. */
+/** Turn a result into plain JavaScript values. Images stay as they are, and so do objects with methods. */
 export function fromOpenCV(cv: OpenCV, type: string, value: any): unknown {
+  if (type in settings) return Object.fromEntries(settingsIn(value).map((name) => [name, value[name]]))
+  if (type === 'Flags') return value.value
+  if (type === 'MatVector') return items(value)
+  // The points of a contour are below each other, but the corners of a marker are next to each other.
   if (type === 'Contours') return items(value).map((mat) => {
-    const points = toRows(cv, mat as Mat).map(([x, y]) => ({ x, y }))
+    const numbers = toRows(cv, mat as Mat).flat()
     ;(mat as Mat).delete()
-    return points
+    return Array.from({ length: numbers.length / 2 }, (_, i) => ({ x: numbers[i * 2], y: numbers[i * 2 + 1] }))
   })
-  if (type === 'PointVector') return items(value)
-  return value
+  if (type.endsWith('VectorVector')) return items(value).map((list: any) => {
+    const inside = items(list)
+    list.delete()
+    return inside
+  })
+  // The build leaves out z. Only the corners of a flat board use this type, and there it is 0.
+  if (type === 'Point3fVector') return items(value).map((point) => ({ ...(point as object), z: 0 }))
+  return type.endsWith('Vector') ? items(value) : value
 }
 
 export const items = (vector: { size(): number; get(i: number): unknown }): unknown[] =>

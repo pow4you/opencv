@@ -1,14 +1,22 @@
-import { checkArgument, fits, fromOpenCV, items, toOpenCV, toPixels, toRows, type Disposables } from './convert.ts'
+import { checkArgument, fits, fromOpenCV, items, toOpenCV, toPixels, toRows } from './convert.ts'
 import { bilateralRadius, GPU, type Bytes } from './gpu.ts'
+import { classes } from './generated/signatures.ts'
 import { startOpenCV, type Mat, type OpenCV } from './opencv.ts'
-import { signaturesOf, type Signature } from './signature.ts'
-import type { RawPixels, Ref, Request, Step } from './types.ts'
+import { isPlainObject } from './plain-object.ts'
+import { signaturesOf } from './signature.ts'
+import type { Kept, RawPixels, Ref, Request, SavedArray, Step } from './types.ts'
 
-/** What one step returned: images as Mats, lists of images as lists of Mats, the rest as plain values. */
-interface Result { values: unknown[]; bytes: number }
+/** What one step returned: images as Mats, lists of images as lists of Mats, objects as they are, the rest as plain values. */
+interface Result { values: unknown[]; bytes: number; learns?: boolean }
+
+interface Disposable { delete(): void }
+const isDisposable = (value: unknown): value is Disposable => typeof (value as Disposable | undefined)?.delete === 'function'
 
 /** OpenCV can hold 1 GB. Remembering at most half of it leaves room for the step being run. */
 const MEMORY = 512 * 2 ** 20
+
+/** The objects that have learned something. If one of them isn't in the engine, it was lost in an error. */
+const taught = new Set<number>()
 
 /** How many pixels a step has to look at before sending it to the GPU and back is worth it. */
 const WORTH_THE_TRIP = 10_000_000
@@ -41,14 +49,17 @@ export class Engine {
   }
 
   async run({ want, ref, steps, optimized }: Request): Promise<unknown> {
+    const learner = steps.find((step) => step.learns)
     let current = ''
     try {
       for (const step of this.#missing(ref, steps)) {
-        current = step.fn
-        this.#remember(step.id, await this.#perform(step, optimized))
-        for (const { step: id } of refsIn(step.args)) this.#uses.set(id, this.#uses.get(id)! - 1)
+        current = step === learner ? steps.at(-1)!.fn : step.fn
+        const values = await this.#perform(step, optimized)
+        if (learner && step.fn.startsWith(`${learner.fn}.`)) this.#learned(learner, step)
+        this.#remember(step, values)
+        for (const { step: id } of refsIn(step)) this.#uses.set(id, this.#uses.get(id)! - 1)
       }
-      current = want === 'pixels' ? 'toImageData' : 'toArray'
+      current = want === 'pixels' ? 'toImageData' : want === 'saved' ? steps.at(-1)!.fn : 'toArray'
       return this.#answer(want, ref)
     } catch (error) {
       const stopped = error instanceof WebAssembly.RuntimeError
@@ -60,23 +71,50 @@ export class Engine {
     }
   }
 
+  /** Free an object that the page no longer uses. */
+  forget(id: number): void {
+    taught.delete(id)
+    this.#free(id)
+  }
+
   /** The steps to run for a result, leaving out everything that is still in memory. */
   #missing(ref: Ref, steps: Step[]): Step[] {
     this.#uses = new Map([[ref.step, 1]])
     const missing = steps.toReversed().filter((step) => {
-      if (!this.#uses.has(step.id) || this.#results.has(step.id)) return false
-      for (const { step: id } of refsIn(step.args)) this.#uses.set(id, (this.#uses.get(id) ?? 0) + 1)
+      if (!this.#uses.has(step.id) || (this.#results.has(step.id) && !step.learns)) return false
+      for (const { step: id } of refsIn(step)) this.#uses.set(id, (this.#uses.get(id) ?? 0) + 1)
       return true
     })
     return missing.reverse()
   }
 
-  async #perform({ fn, args }: Step, optimized: boolean): Promise<unknown[]> {
+  async #perform({ id, fn, args, calls = [], learns }: Step, optimized: boolean): Promise<unknown[]> {
     if (fn === 'imread') return [this.#read(await open(args[0] as Blob | RawPixels))]
-    const values = args.map((arg) => (isRef(arg) ? this.#result(arg) : Array.isArray(arg) ? arg.map((item) => (isRef(item) ? this.#result(item) : item)) : arg))
+    if (fn === 'saved') return Promise.all(args.map((value) => this.#restore(value)))
+    const known = learns && this.#results.get(id)?.values
+    if (learns && !known && taught.has(id)) throw new Error('it forgot what it had learned, because an error made OpenCV start over. Make a new one')
+
+    const values = args.map((arg) => this.#resolve(arg))
     if (fn === 'gray') return [this.#gray(values[0] as Mat)]
     const fast = optimized && fn === 'bilateralFilter' && await this.#bilateralOnGPU(values)
-    return fast ? [fast] : this.#call(fn, values)
+    if (fast) return [fast]
+    const results = known || this.#call(fn, values)
+    try {
+      for (const call of calls) this.#call(call.fn, [results[0], ...call.args.map((arg) => this.#resolve(arg))])
+    } catch (error) {
+      if (!known && !(error instanceof WebAssembly.RuntimeError)) (results[0] as Disposable).delete()
+      throw error
+    }
+    return results
+  }
+
+  /** Swap the references in an argument for what they stand for. */
+  #resolve(arg: unknown): unknown {
+    if (isRef(arg)) return this.#result(arg)
+    const inside = partsOf(arg)
+    if (!inside.some(isRef)) return arg
+    if (Array.isArray(arg)) return arg.map((item) => this.#resolve(item))
+    return Object.fromEntries(Object.entries(arg as object).map(([key, value]) => [key, this.#resolve(value)]))
   }
 
   /** Nothing when the normal version should do it: for small images, unusual settings, or without a GPU. */
@@ -103,6 +141,11 @@ export class Engine {
     }
   }
 
+  #grow(id: number, bytes: number): void {
+    this.#results.get(id)!.bytes += bytes
+    this.#bytes += bytes
+  }
+
   #result({ step, out, index }: Ref): unknown {
     const result = this.#results.get(step)!
     this.#results.delete(step)
@@ -110,68 +153,110 @@ export class Engine {
     return index === undefined ? result.values[out] : (result.values[out] as unknown[])[index]
   }
 
-  #remember(id: number, values: unknown[]): void {
-    const bytes = this.#mats(values).reduce((sum, mat) => sum + mat.total() * mat.elemSize(), 0)
-    this.#results.set(id, { values, bytes })
+  #remember({ id, fn, args, calls, learns }: Step, values: unknown[]): void {
+    if (learns && this.#results.has(id)) return
+    // An object also keeps some things about the images it was given. How much is a guess, because OpenCV doesn't tell.
+    const bytes = fn in classes
+      ? 2 ** 20 + 5 * this.#sizeOf(refsIn({ id, fn, args, calls }).map((ref) => this.#result(ref)))
+      : this.#sizeOf(values.flat())
+    this.#results.set(id, { values, bytes, learns })
     this.#bytes += bytes
     for (const [oldId, old] of this.#results) {
       if (this.#bytes <= MEMORY) break
-      if (this.#uses.get(oldId)) continue
-      for (const mat of this.#mats(old.values)) mat.delete()
-      this.#results.delete(oldId)
-      this.#bytes -= old.bytes
+      if (!old.learns && !this.#uses.get(oldId)) this.#free(oldId)
     }
+  }
+
+  /** Bytes in images. */
+  #sizeOf(values: unknown[]): number {
+    return values.reduce((sum: number, value) => sum + (value instanceof this.#cv.Mat ? value.total() * value.elemSize() : 0), 0)
+  }
+
+  /** Note that an object has learned from an image. */
+  #learned({ id, fn }: Step, { args: [, image] }: Step): void {
+    if (image === undefined) return
+    taught.add(id)
+    if (fn !== 'BackgroundSubtractorMOG2' || !isRef(image)) return
+    // It keeps up to 100 bytes about every pixel.
+    const result = this.#results.get(id)!
+    this.#grow(id, 100 * (this.#result(image) as Mat).total() - result.bytes)
+  }
+
+  #free(id: number): void {
+    const result = this.#results.get(id)
+    if (!result) return
+    for (const value of result.values.flat()) if (isDisposable(value)) value.delete()
+    this.#results.delete(id)
+    this.#bytes -= result.bytes
   }
 
   #answer(want: Request['want'], ref: Ref): unknown {
     if (want === 'image') return undefined
+    if (want === 'shape') return shapeOf(this.#result(ref) as Mat)
+    const { values } = this.#results.get(ref.step)!
     if (want === 'pixels') return toPixels(this.#cv, this.#result(ref) as Mat)
     if (want === 'numbers') return toRows(this.#cv, this.#result(ref) as Mat)
-    // Images stay here. The page only needs to know how many there are.
-    const isMat = (value: unknown) => value instanceof this.#cv.Mat
-    return this.#results.get(ref.step)!.values.map((value) => (isMat(value) ? null : Array.isArray(value) && value.some(isMat) ? value.length : value))
+    const isMat = (value: unknown): value is Mat => value instanceof this.#cv.Mat
+    if (want === 'saved') return values.map((value) => (isMat(value) ? save(value) : Array.isArray(value) ? value.map((item) => (isMat(item) ? save(item) : item)) : value))
+    return values.map((value): unknown => {
+      if (isMat(value)) return { images: null } satisfies Kept
+      return Array.isArray(value) && value.some(isMat) ? { images: value.length } satisfies Kept : value
+    })
   }
 
-  #mats(values: unknown[]): Mat[] {
-    return values.flat().filter((value): value is Mat => value instanceof this.#cv.Mat)
-  }
-
+  /** Call a function, make an object, or call a method, whose object is then the first argument. */
   #call(fn: string, args: unknown[]): unknown[] {
     const cv = this.#cv
     const all = signaturesOf(fn)
-    const matches = ({ inputs }: Signature) => args.length <= inputs.length && inputs.every((param, i) => fits(param, args[i]))
-    const { call, inputs, params, returns, outputs } = all.find(matches) ?? all[0]
-    if (args.length > inputs.length) throw new Error(`takes at most ${inputs.length} arguments, not ${args.length}`)
-    inputs.forEach((param, i) => checkArgument(param, args[i]))
+    const { call, inputs, params, returns, outputs } =
+      all.find(({ inputs }) => args.length <= inputs.length && inputs.every((param, i) => fits(cv, param, args[i])))
+      ?? all.find(({ inputs }) => args.length <= inputs.length)
+      ?? all.at(-1)!
+    const own = call[0] === '.' ? 1 : 0
+    if (args.length > inputs.length) throw new Error(`takes at most ${inputs.length - own} arguments, not ${args.length - own}`)
+    inputs.forEach((param, i) => checkArgument(cv, param, args[i]))
 
-    const used: Disposables = []
+    const used: Disposable[] = []
     const made: unknown[] = []
-    let finished = false
+    let kept: unknown[] = []
     try {
       const given = new Map(inputs.map((param, i) => [param, args[i]]))
       // Leave out optional arguments at the end, so that OpenCV fills in its own defaults.
-      const last = params.findLastIndex((param) => param.way !== 'in' || given.get(param) !== undefined)
+      const last = params.findLastIndex((param) => param.way !== 'in' || given.get(param) !== undefined || param.fallback !== undefined)
       const passed = params.slice(0, last + 1).map((param) => {
         if (param.way === 'in') {
-          const value = given.get(param) ?? (given.get(param) === null ? null : param.fallback)
+          const value = given.get(param) === undefined ? param.fallback : given.get(param)
           if (value === undefined) throw new Error(`${param.name} is needed when a later argument is given`)
-          return toOpenCV(cv, param.type, value, used)
+          return param.type in classes ? value : toOpenCV(cv, param.type, value, used)
         }
-        const result = param.way === 'out' ? emptyOutput(cv, param.type) : copyOf(cv, toOpenCV(cv, param.type, given.get(param), used))
+        // What OpenCV wants to write over, but wasn't given, starts as a copy of the input.
+        const start = given.get(param) === undefined ? given.get(params.find(({ way, type }) => way === 'in' && type === param.type)!) : given.get(param)
+        const result = param.way === 'out' ? emptyOutput(cv, param.type) : copyOf(cv, toOpenCV(cv, param.type, start, used))
         made.push(result)
         return result
       })
-      const returned = cv[call](...passed)
-      const results = (returns ? [returned, ...made] : made).map((value, i) => {
-        if (outputs[i] !== 'MatVector') return value instanceof cv.Mat ? value : fromOpenCV(cv, outputs[i], value)
-        return items(value as never)
-      })
-      finished = true
-      return results
+      const [self, ...rest] = passed as [any, ...unknown[]]
+      const returned = call[0] === '+' ? new cv[classes[call.slice(1)]](...passed) : own ? self[call.slice(1)](...rest) : cv[call](...passed)
+      const results = returns ? [returned, ...made] : [...made]
+      // Some methods return the object they change, as a new one that has to be freed as well.
+      made.push(returned)
+      kept = results.map((value, i) => fromOpenCV(cv, outputs[i], value))
+      return kept
     } finally {
-      const vectors = made.filter((value): value is { delete(): void } => value instanceof Object && 'push_back' in value && !(value instanceof cv.Mat))
-      for (const item of [...used, ...(finished ? vectors : made.filter((v): v is { delete(): void } => typeof (v as Mat)?.delete === 'function'))]) item.delete()
+      const keep = new Set(kept.flat())
+      for (const item of new Set([...used, ...made])) if (isDisposable(item) && !keep.has(item)) item.delete()
     }
+  }
+
+  /** The opposite of `saved`: images become images again, and anything else stays as it is. */
+  async #restore(value: unknown): Promise<unknown> {
+    if (Array.isArray(value)) return Promise.all(value.map((item) => this.#restore(item)))
+    if (!isPlainObject(value) || !('pixels' in value)) return value
+    const { pixels, rows, cols, type } = value as unknown as SavedArray
+    const data = new Uint8Array(await pixels.arrayBuffer())
+    const mat = new this.#cv.Mat(rows, cols, type)
+    if (data.length) mat.data.set(data)
+    return mat
   }
 
   #gray(image: Mat): Mat {
@@ -193,17 +278,33 @@ export class Engine {
 }
 
 const isRef = (arg: unknown): arg is Ref => typeof arg === 'object' && arg !== null && 'step' in arg
-const refsIn = (args: unknown[]): Ref[] => args.flat().filter(isRef)
+
+/** What is in a list, or in a group of settings. */
+const partsOf = (arg: unknown): unknown[] => (Array.isArray(arg) ? arg : isPlainObject(arg) ? Object.values(arg) : [])
+
+const refsIn = ({ args, calls = [] }: Step): Ref[] =>
+  [args, ...calls.map((call) => call.args)].flat().flatMap((arg) => (isRef(arg) ? arg : partsOf(arg).filter(isRef)))
+
+/** Height, width and channels. Like in Python, a gray image has no number for its one channel. */
+function shapeOf(image: Mat): number[] {
+  const sizes = [image.rows, image.cols], channels = image.channels()
+  return channels > 1 ? [...sizes, channels] : sizes
+}
+
+function save(mat: Mat): SavedArray {
+  return { pixels: new Blob([mat.data as Uint8Array<ArrayBuffer>]), rows: mat.rows, cols: mat.cols, type: mat.type() }
+}
 
 function emptyOutput(cv: OpenCV, type: string): unknown {
   if (type.endsWith('Mat')) return new cv.Mat()
   if (type === 'Rect') return { x: 0, y: 0, width: 0, height: 0 }
-  return new cv[type === 'PointVector' ? type : 'MatVector']()
+  return new cv[type === 'Contours' ? 'MatVector' : type]()
 }
 
 /** Arguments that OpenCV changes in place are copied first, because images never change. */
 function copyOf(cv: OpenCV, value: any): unknown {
   if (value instanceof cv.Mat) return value.mat_clone()
+  if (!(value instanceof cv.MatVector)) return value
   const copy = new cv.MatVector()
   for (const mat of items(value) as Mat[]) {
     const own = mat.mat_clone()

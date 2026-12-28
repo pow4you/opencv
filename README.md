@@ -9,7 +9,7 @@ cv.imread(file)
   .then(img => img.gray().blur(5).canny(50, 150).toImageData())
 ```
 
-It wraps 179 functions of OpenCV 5. They run in a worker, and there is nothing to free. The GPU part isn't built yet.
+It wraps 182 functions and 32 classes of OpenCV 5. They run in a worker, and there is nothing to free. The GPU part isn't built yet.
 
 ## Using it
 
@@ -28,17 +28,48 @@ const area = await cv.contourArea(contours[0])
 // Read an image as pixels for a canvas, or as numbers.
 const pixels = await img.drawContours(contours, -1, [0, 0, 255], 2).toImageData()
 const rows = await binary.toArray()
+const [height, width] = await img.shape()
+```
+
+Classes work the same way. Settings can be changed at any time, and count for what comes after.
+
+```js
+// Read a QR code.
+const [text, corners] = await new cv.QRCodeDetector().detectAndDecode(img)
+
+// Bring out detail in a dark photo.
+const clear = cv.createCLAHE(2, [8, 8]).apply(img.gray())
+
+// Find what two pictures have in common.
+const orb = cv.ORB_create(500)
+const [points1, descriptors1] = await orb.detectAndCompute(img, null)
+const [points2, descriptors2] = await orb.detectAndCompute(other, null)
+const matches = await new cv.BFMatcher(cv.NORM_HAMMING, true).match(descriptors1, descriptors2)
+
+// Find ArUco markers. Groups of settings are plain objects.
+const dictionary = cv.getPredefinedDictionary(cv.DICT_4X4_50)
+const detector = new cv.ArucoDetector(dictionary, { cornerRefinementMethod: cv.CORNER_REFINE_SUBPIX })
+const [markers, ids] = await detector.detectMarkers(img)
+```
+
+`BackgroundSubtractorMOG2` and `TrackerMIL` learn from every frame of a video, so each call runs right away and returns a promise. If OpenCV stops with an error, for example because of a wrong argument, they lose what they learned. The next call then says so, and you make a new one.
+
+```js
+const background = cv.createBackgroundSubtractorMOG2()
+for await (const frame of frames) show(await background.apply(frame))
 ```
 
 Where it differs from Python:
 
 - Images never change. Drawing returns a new image.
+- `shape` is a promise, `await img.shape()`, because the image is in the worker.
 - There are no keyword arguments. Optional arguments can only be left out from the end.
 - In a chain, `threshold` gives just the image. `cv.threshold` gives `[value, image]`, like Python.
 - Points in results are `{ x, y }`, and sizes are `{ width, height }`. As arguments, `[x, y]` and `[width, height]` work too, and one number is a square size.
-- Functions from `cv.fisheye` start with `fisheye_`, and those from `cv.aruco` are directly on `cv`.
+- Functions from `cv.fisheye` start with `fisheye_`. Everything from `cv.aruco`, `cv.barcode` and `cv.segmentation` is directly on `cv`.
+- Classes that Python makes without a `create` function need `new`, like `new cv.QRCodeDetector()`.
 
-Not included yet: classes such as `ORB`, `CLAHE` and `QRCodeDetector`, and functions that [the OpenCV build](https://www.npmjs.com/package/@opencvjs/web) doesn't have.
+Not included yet: text in other fonts, neural networks, and whatever [the OpenCV build](https://www.npmjs.com/package/@opencvjs/web) doesn't have, such as `SIFT`.
 
 ## Guiding rules
 
@@ -61,8 +92,8 @@ Not included yet: classes such as `ORB`, `CLAHE` and `QRCodeDetector`, and funct
 ## Working on it
 
 - `npm run dev` opens the demo page.
-- `npm test` checks the types and compares every function with Python's answers.
-- `npm run generate` rewrites `src/generated` from the OpenCV build. What it can't work out by itself is in `scripts/corrections.mjs`.
+- `npm test` checks the types and compares every function and method with Python's answers.
+- `npm run generate` rewrites `src/generated` from the OpenCV build. What it can't work out by itself is in `scripts/corrections.mjs` and `scripts/classes.mjs`.
 
 The comparison calls are in `test/parity/cases.json`. After changing them, record Python's answers again:
 

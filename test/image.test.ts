@@ -31,6 +31,14 @@ test('colors survive a round trip', async () => {
   assert.deepEqual([...(await image.toImageData()).data], [10, 20, 30, 255, 200, 100, 0, 255])
 })
 
+test('shape gives height, width and channels, like Python', async () => {
+  const image = await cv.imread(plain(30, 20, 9))
+  assert.deepEqual(await image.shape(), [20, 30, 3])
+  assert.deepEqual(await image.gray().shape(), [20, 30])
+  assert.deepEqual(await image.cvtColor(cv.COLOR_BGR2BGRA).resize([7, 5]).shape(), [5, 7, 4])
+  await assert.rejects(image.gray().cvtColor(cv.COLOR_BGR2GRAY).shape(), /cvtColor: Bad number of channels/)
+})
+
 test('steps chain, also in the middle of a threshold', async () => {
   const image = await cv.imread(pixels(10, 10, 10, 255, 200, 200, 200, 255))
   const result = image.gray().blur(1).threshold(100, 255, cv.THRESH_BINARY).bitwise_not()
@@ -107,4 +115,10 @@ test('memory never runs out, and nothing has to be freed', async () => {
     images.push(image)
   }
   assert.deepEqual(await cv.minMaxLoc(images[0].gray()).then((r) => r.maxVal), 1)
+})
+
+test('an image that can never fit gives an error, and the next call works', async () => {
+  const dot = await cv.imread(plain(1, 1, 7))
+  await assert.rejects(dot.resize([30000, 30000]).shape(), /^Error: resize: Insufficient memory/)
+  assert.deepEqual(await dot.resize([2, 2]).shape(), [2, 2, 3])
 })
