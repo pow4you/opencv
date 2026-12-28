@@ -1,12 +1,13 @@
 import { checkArgument, fits, fromOpenCV, items, toOpenCV, toPixels, toRows } from './convert.ts'
-import { bilateralRadius, GPU, type Bytes } from './gpu.ts'
+import { canRunOnGPU, canvasPass, planFor, type Plan } from './gpu-steps.ts'
+import { GPU, GPUProblem, OnGPU, type Shape } from './gpu.ts'
 import { classes } from './generated/signatures.ts'
 import { startOpenCV, type Mat, type OpenCV } from './opencv.ts'
 import { isPlainObject } from './plain-object.ts'
 import { signaturesOf } from './signature.ts'
 import type { Kept, RawPixels, Ref, Request, SavedArray, Step } from './types.ts'
 
-/** What one step returned: images as Mats, lists of images as lists of Mats, objects as they are, the rest as plain values. */
+/** What one step returned: images as Mats or on the GPU, lists of images as lists of Mats, objects as they are, the rest as plain values. */
 interface Result { values: unknown[]; bytes: number; learns?: boolean }
 
 interface Disposable { delete(): void }
@@ -18,8 +19,8 @@ const MEMORY = 512 * 2 ** 20
 /** The objects that have learned something. If one of them isn't in the engine, it was lost in an error. */
 const taught = new Set<number>()
 
-/** How many pixels a step has to look at before sending it to the GPU and back is worth it. */
-const WORTH_THE_TRIP = 10_000_000
+/** About how many milliseconds it takes to send an image to the GPU, or to get it back. */
+const tripFor = ({ width, height, channels }: Shape): number => 0.5 + (width * height * channels) / 5e6
 
 /**
  * Runs steps with OpenCV.
@@ -38,6 +39,8 @@ export class Engine {
   #uses = new Map<number, number>()
   /** Starts when it is first needed. Nothing if there is no GPU, or once it has failed. */
   #gpu?: Promise<GPU | undefined>
+  /** Images that are in OpenCV's memory as well as on the GPU. */
+  #copies = new Map<Mat, OnGPU>()
 
   static async start(): Promise<Engine> {
     return new Engine(await startOpenCV())
@@ -48,20 +51,27 @@ export class Engine {
     this.#lastError = lastError
   }
 
-  async run({ want, ref, steps, optimized }: Request): Promise<unknown> {
+  async run(request: Request): Promise<unknown> {
+    const { want, ref, steps, optimized } = request
     const learner = steps.find((step) => step.learns)
     let current = ''
     try {
-      for (const step of this.#missing(ref, steps)) {
+      const missing = this.#missing(ref, steps)
+      for (const [i, step] of missing.entries()) {
         current = step === learner ? steps.at(-1)!.fn : step.fn
-        const values = await this.#perform(step, optimized)
+        const values = (optimized && await this.#performOnGPU(step, missing.slice(i + 1))) || await this.#perform(step)
         if (learner && step.fn.startsWith(`${learner.fn}.`)) this.#learned(learner, step)
         this.#remember(step, values)
         for (const { step: id } of refsIn(step)) this.#uses.set(id, this.#uses.get(id)! - 1)
       }
       current = want === 'pixels' ? 'toImageData' : want === 'saved' ? steps.at(-1)!.fn : 'toArray'
-      return this.#answer(want, ref)
+      return await this.#answer(want, ref)
     } catch (error) {
+      if (error instanceof GPUProblem) {
+        // What was only on the GPU is lost. The request has all the steps to make it again.
+        this.#stopUsingGPU()
+        return this.run(request)
+      }
       const stopped = error instanceof WebAssembly.RuntimeError
       if (stopped) {
         this.healthy = false
@@ -88,16 +98,15 @@ export class Engine {
     return missing.reverse()
   }
 
-  async #perform({ id, fn, args, calls = [], learns }: Step, optimized: boolean): Promise<unknown[]> {
+  async #perform({ id, fn, args, calls = [], learns }: Step): Promise<unknown[]> {
     if (fn === 'imread') return [this.#read(await open(args[0] as Blob | RawPixels))]
     if (fn === 'saved') return Promise.all(args.map((value) => this.#restore(value)))
     const known = learns && this.#results.get(id)?.values
     if (learns && !known && taught.has(id)) throw new Error('it forgot what it had learned, because an error made OpenCV start over. Make a new one')
 
+    await this.#bringBack(refsIn({ id, fn, args, calls }))
     const values = args.map((arg) => this.#resolve(arg))
     if (fn === 'gray') return [this.#gray(values[0] as Mat)]
-    const fast = optimized && fn === 'bilateralFilter' && await this.#bilateralOnGPU(values)
-    if (fast) return [fast]
     const results = known || this.#call(fn, values)
     try {
       for (const call of calls) this.#call(call.fn, [results[0], ...call.args.map((arg) => this.#resolve(arg))])
@@ -117,28 +126,101 @@ export class Engine {
     return Object.fromEntries(Object.entries(arg as object).map(([key, value]) => [key, this.#resolve(value)]))
   }
 
-  /** Nothing when the normal version should do it: for small images, unusual settings, or without a GPU. */
-  async #bilateralOnGPU(args: unknown[]): Promise<Mat | undefined> {
-    const cv = this.#cv
-    const [image, d, sigmaColor, sigmaSpace, borderType = cv.BORDER_DEFAULT] = args as [Mat, ...number[]]
-    if (!(image instanceof cv.Mat) || ![cv.CV_8UC1, cv.CV_8UC3].includes(image.type())) return
-    if (args.length > 5 || borderType !== cv.BORDER_DEFAULT || !Number.isInteger(d) || !(sigmaColor > 0.01) || !(sigmaSpace > 0.01)) return
-    const { cols: width, rows: height } = image
-    const radius = bilateralRadius(d, sigmaSpace)
-    if (radius >= Math.min(width, height) || width * height * Math.PI * radius ** 2 < WORTH_THE_TRIP) return
+  /**
+   * Nothing when the normal version should do this step: for small images, unusual settings, or
+   * without a GPU. The steps after it matter as well, because an image can stay on the GPU for them.
+   */
+  async #performOnGPU(step: Step, later: Step[]): Promise<unknown[] | undefined> {
+    const [first, ...rest] = step.args
+    if (!canRunOnGPU(step.fn) || !isRef(first)) return
+    await this.#bringBack(refsIn({ ...step, args: rest }))
+    const image = this.#result(first)
+    const shape = this.#shapeOf(image)
+    const plan = shape && planFor(this.#cv, step.fn, shape, rest.map((arg) => this.#resolve(arg)))
+    if (!plan) return
 
+    const plans = [plan, ...this.#plansAfter(step, plan.shape, later)]
+    if (!isFaster(plans, image instanceof OnGPU ? 'only there' : this.#copies.has(image as Mat) ? 'there too' : 'not there', shape)) return
     this.#gpu ??= GPU.start().catch(() => undefined)
     const gpu = await this.#gpu
-    const bytes: Bytes = { data: image.data, width, height, channels: image.channels() }
-    if (!gpu?.fits(bytes)) return
-    try {
-      const filtered = await gpu.bilateralFilter(bytes, d, sigmaColor, sigmaSpace)
-      const result = new cv.Mat(height, width, image.type())
-      result.data.set(filtered)
-      return result
-    } catch {
-      this.#gpu = Promise.resolve(undefined)
+    if (!gpu?.fits(shape)) return
+    // The browser can work on the code for the next steps while the first ones run.
+    plans.forEach(({ passes }, i) => gpu.prepare(passes, i ? plans[i - 1].shape : shape).catch(() => undefined))
+    return [...(plan.values ?? []), await gpu.run(plan.passes, this.#upload(gpu, first))]
+  }
+
+  /** What the GPU can do after a step, as far as that is known before the step has run. */
+  #plansAfter({ id }: Step, shape: Shape, later: Step[]): Plan[] {
+    const plans: Plan[] = []
+    for (const { id: nextId, fn, args: [image, ...rest] } of later) {
+      if (!isRef(image) || image.step !== id || !refsIn({ id, fn, args: rest }).every(({ step }) => this.#results.has(step))) continue
+      const args = rest.map((arg) => this.#resolve(arg))
+      const plan = args.some((arg) => arg instanceof OnGPU) ? undefined : planFor(this.#cv, fn, shape, args)
+      if (!plan) continue
+      plans.push(plan)
+      id = nextId
+      shape = plan.shape
     }
+    return plans
+  }
+
+  /** The size of an image that the GPU can work with, which are the ones made of bytes. */
+  #shapeOf(image: unknown): Shape | undefined {
+    if (image instanceof OnGPU) return image
+    if (!(image instanceof this.#cv.Mat)) return
+    const { cols: width, rows: height } = image
+    if (image.depth() === this.#cv.CV_8U && width > 0 && height > 0 && image.isContinuous()) return { width, height, channels: image.channels() }
+  }
+
+  #upload(gpu: GPU, ref: Ref): OnGPU {
+    const image = this.#result(ref) as Mat | OnGPU
+    if (image instanceof OnGPU) return image
+    let copy = this.#copies.get(image)
+    if (!copy) {
+      copy = gpu.upload({ data: image.data, width: image.cols, height: image.rows, channels: image.channels() })
+      this.#copies.set(image, copy)
+      this.#grow(ref.step, copy.bytes)
+    }
+    return copy
+  }
+
+  /** Get images from the GPU into OpenCV's memory. */
+  async #bringBack(refs: Ref[]): Promise<void> {
+    for (const { step, out } of refs) {
+      const { values } = this.#results.get(step)!
+      const image = values[out]
+      if (!(image instanceof OnGPU)) continue
+      const mat = new this.#cv.Mat(image.height, image.width, this.#cv[`CV_8UC${image.channels}`])
+      try {
+        await (await this.#gpu)!.download(image, (bytes) => mat.data.set(bytes))
+      } catch (error) {
+        mat.delete()
+        throw error
+      }
+      values[out] = mat
+      this.#copies.set(mat, image)
+      this.#grow(step, image.bytes)
+    }
+  }
+
+  /** The same as `toPixels`, for an image that is only on the GPU. */
+  async #pixelsOnGPU(image: OnGPU): Promise<ReturnType<typeof toPixels>> {
+    const gpu = (await this.#gpu)!
+    let data = new Uint8ClampedArray()
+    const colors = await gpu.run([canvasPass], image)
+    try {
+      await gpu.download(colors, (bytes) => { data = new Uint8ClampedArray(bytes) })
+    } finally {
+      colors.delete()
+    }
+    return { data, width: image.width, height: image.height }
+  }
+
+  #stopUsingGPU(): void {
+    this.#gpu?.then((gpu) => gpu?.device.destroy())
+    this.#gpu = Promise.resolve(undefined)
+    for (const [id, { values }] of this.#results) if (values.some((value) => value instanceof OnGPU)) this.#free(id)
+    this.#copies.clear()
   }
 
   #grow(id: number, bytes: number): void {
@@ -169,7 +251,8 @@ export class Engine {
 
   /** Bytes in images. */
   #sizeOf(values: unknown[]): number {
-    return values.reduce((sum: number, value) => sum + (value instanceof this.#cv.Mat ? value.total() * value.elemSize() : 0), 0)
+    const bytesIn = (value: unknown) => (value instanceof OnGPU ? value.bytes : value instanceof this.#cv.Mat ? value.total() * value.elemSize() : 0)
+    return values.reduce((sum: number, value) => sum + bytesIn(value), 0)
   }
 
   /** Note that an object has learned from an image. */
@@ -185,21 +268,28 @@ export class Engine {
   #free(id: number): void {
     const result = this.#results.get(id)
     if (!result) return
-    for (const value of result.values.flat()) if (isDisposable(value)) value.delete()
+    for (const value of result.values.flat()) {
+      this.#copies.get(value as Mat)?.delete()
+      this.#copies.delete(value as Mat)
+      if (isDisposable(value)) value.delete()
+    }
     this.#results.delete(id)
     this.#bytes -= result.bytes
   }
 
-  #answer(want: Request['want'], ref: Ref): unknown {
+  async #answer(want: Request['want'], ref: Ref): Promise<unknown> {
     if (want === 'image') return undefined
-    if (want === 'shape') return shapeOf(this.#result(ref) as Mat)
+    if (want === 'shape') return shapeOf(this.#result(ref) as Mat | OnGPU)
     const { values } = this.#results.get(ref.step)!
+    const image = values[ref.out]
+    if (want === 'pixels' && image instanceof OnGPU) return this.#pixelsOnGPU(image)
+    if (want !== 'values') await this.#bringBack(want === 'saved' ? values.map((_, out) => ({ step: ref.step, out })) : [ref])
     if (want === 'pixels') return toPixels(this.#cv, this.#result(ref) as Mat)
     if (want === 'numbers') return toRows(this.#cv, this.#result(ref) as Mat)
     const isMat = (value: unknown): value is Mat => value instanceof this.#cv.Mat
     if (want === 'saved') return values.map((value) => (isMat(value) ? save(value) : Array.isArray(value) ? value.map((item) => (isMat(item) ? save(item) : item)) : value))
     return values.map((value): unknown => {
-      if (isMat(value)) return { images: null } satisfies Kept
+      if (isMat(value) || value instanceof OnGPU) return { images: null } satisfies Kept
       return Array.isArray(value) && value.some(isMat) ? { images: value.length } satisfies Kept : value
     })
   }
@@ -277,6 +367,18 @@ export class Engine {
   }
 }
 
+/** Whether the GPU is faster for at least the first few of these steps, given where the image is now. */
+function isFaster(plans: Plan[], where: 'only there' | 'there too' | 'not there', from: Shape): boolean {
+  let normal = where === 'only there' ? tripFor(from) : 0, fast = where === 'not there' ? tripFor(from) : 0
+  // Not every GPU is as fast as the one this was measured on, so it has to be a clear win.
+  const margin = where === 'only there' ? 1 : 2
+  return plans.some((plan) => {
+    normal += plan.normal
+    fast += plan.fast
+    return normal > margin * (fast + tripFor(plan.shape))
+  })
+}
+
 const isRef = (arg: unknown): arg is Ref => typeof arg === 'object' && arg !== null && 'step' in arg
 
 /** What is in a list, or in a group of settings. */
@@ -286,8 +388,9 @@ const refsIn = ({ args, calls = [] }: Step): Ref[] =>
   [args, ...calls.map((call) => call.args)].flat().flatMap((arg) => (isRef(arg) ? arg : partsOf(arg).filter(isRef)))
 
 /** Height, width and channels. Like in Python, a gray image has no number for its one channel. */
-function shapeOf(image: Mat): number[] {
-  const sizes = [image.rows, image.cols], channels = image.channels()
+function shapeOf(image: Mat | OnGPU): number[] {
+  const [sizes, channels] = image instanceof OnGPU ? [[image.height, image.width], image.channels]
+    : [[image.rows, image.cols], image.channels()]
   return channels > 1 ? [...sizes, channels] : sizes
 }
 

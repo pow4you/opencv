@@ -9,7 +9,7 @@ cv.imread(file)
   .then(img => img.gray().blur(5).canny(50, 150).toImageData())
 ```
 
-It wraps 182 functions and 32 classes of OpenCV 5. They run in a worker, and there is nothing to free. The GPU part isn't built yet.
+It wraps 182 functions and 32 classes of OpenCV 5. They run in a worker, and there is nothing to free. The slowest filters can use the GPU.
 
 ## Using it
 
@@ -77,6 +77,32 @@ A page only loads a small script. OpenCV itself is a separate file, `opencv.wasm
 
 The file is made from [an existing build](https://www.npmjs.com/package/@opencvjs/web) by leaving out code this library can't reach. That is about half of all the code, and most of it is for neural networks.
 
+## On the GPU
+
+These steps can run on the GPU, when the browser has WebGPU:
+
+- `bilateralFilter`, `GaussianBlur`, `medianBlur` and `blur`
+- `dilate`, `erode`, and opening and closing with `morphologyEx`
+- `threshold` with a fixed level, and `adaptiveThreshold` with `ADAPTIVE_THRESH_MEAN_C`
+- `gray`
+
+You don't have to do anything for this. In a chain, the image goes to the GPU once and stays there until a step needs the normal version, or until you ask for the result. Each step is only sent there if that is clearly faster, counting the steps after it. Small images, unusual settings, and images that aren't made of bytes take the normal version, and so does everything if the GPU fails.
+
+Milliseconds for color images, in Chrome 156 on an Apple GPU:
+
+| Step | 1920 × 1080 | on the GPU | 4000 × 3000 | on the GPU |
+| --- | ---: | ---: | ---: | ---: |
+| `bilateralFilter(9, 75, 75)` | 130 | 7 | 749 | 41 |
+| `gaussianBlur(15, 0)` | 80 | 9 | 456 | 41 |
+| `gaussianBlur(51, 0)` | 300 | 17 | 1736 | 98 |
+| `medianBlur(5)` | 104 | 19 | 595 | 102 |
+| `dilate` with a 9 × 9 ellipse | 73 | 12 | 417 | 63 |
+| A chain of 4, to a canvas | 136 | 26 | 780 | 141 |
+
+The chain is `img.medianBlur(5).gray().gaussianBlur(15, 0).adaptiveThreshold(…)`.
+
+The pixels are exactly the same as those of the normal version, except for `bilateralFilter`. That one can round a number one level differently, which happened to about 5 in a million. Call `cv.setUseOptimized(false)` if you need exactly the same pixels everywhere.
+
 ## Guiding rules
 
 1. Feels like Python. Same names and argument order where JS allows. Results are returned, never passed in.
@@ -93,12 +119,13 @@ The file is made from [an existing build](https://www.npmjs.com/package/@opencvj
 - [x] `Image` class with cleanup
 - [x] Chaining and TS types
 - [x] The ops the scanner needs, with parity tests
-- [ ] First WebGPU op, benchmarked
+- [x] First WebGPU op, benchmarked
 
 ## Working on it
 
 - `npm run dev` opens the demo page.
 - `npm test` checks the types and compares every function and method with Python's answers.
+- `/test/gpu.html` on the demo server compares the GPU with the normal version and times both. Open it after changing `src/gpu.ts` or `src/gpu-steps.ts`, because `npm test` has no GPU.
 - `npm run generate` rewrites `src/generated` from the OpenCV build. What it can't work out by itself is in `scripts/corrections.mjs` and `scripts/classes.mjs`. Run it after using anything new from OpenCV in `src`, because `scripts/shrink.mjs` leaves out what isn't mentioned there.
 
 The comparison calls are in `test/parity/cases.json`. After changing them, record Python's answers again:

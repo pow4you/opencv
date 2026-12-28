@@ -16,9 +16,14 @@
       <h1>opencv on the GPU</h1>
       <p id="status" role="status">Comparing…</p>
       <h2>Same pixels as the normal version?</h2>
-      <table id="checks"><tr><th>Bilateral filter</th><th>Pixels off by 1</th><th>Largest difference</th><th></th></tr></table>
+      <table id="checks"><tr><th>Step</th><th>Pictures</th><th>Numbers that differ</th><th>Largest difference</th><th></th></tr></table>
+      <p id="chain"></p>
+      <p id="canvas"></p>
+      <p id="memory"></p>
+      <p id="loss"></p>
+      <p id="smooth"></p>
       <h2>Time in milliseconds</h2>
-      <table id="times"><tr><th>Picture</th><th>Normal</th><th>GPU</th><th>Faster</th></tr></table>
+      <table id="times"><tr><th>Step</th><th>Normal</th><th>GPU</th><th>Faster</th></tr></table>
     </main>
     <script type="module" src="./gpu-page.ts"></script>
   </body>
