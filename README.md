@@ -59,6 +59,13 @@ const background = cv.createBackgroundSubtractorMOG2()
 for await (const frame of frames) show(await background.apply(frame))
 ```
 
+If a call is wrong, its promise fails with an error that says why. OpenCV's own words are in the error's `cause`.
+
+```js
+await img.findContours(cv.RETR_LIST, cv.CHAIN_APPROX_SIMPLE)
+// Error: findContours: the image has to be gray, but it is in color. Use gray() first
+```
+
 Where it differs from Python:
 
 - Images never change. Drawing returns a new image.

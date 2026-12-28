@@ -24,7 +24,7 @@ function start(): Worker {
   worker.onmessage = ({ data }: MessageEvent<Reply>) => {
     const { resolve, reject } = waiting.get(data.id)!
     waiting.delete(data.id)
-    if ('error' in data) reject(new Error(data.error))
+    if ('error' in data) reject(new Error(data.error, { cause: data.cause }))
     else resolve(data.value)
   }
   worker.onerror = ({ message }) => {

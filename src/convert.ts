@@ -13,7 +13,7 @@ const isPoint = (v: unknown) => isNumbers(v, 2) || (isObject(v) && 'x' in v && !
 const isSize = (v: unknown) => typeof v === 'number' || isNumbers(v, 2) || (isObject(v) && 'width' in v && !('x' in v))
 const isList = (v: unknown) => Array.isArray(v)
 // By the time these run, images have been swapped for the Mats they stand for.
-const isMat = (v: unknown): v is Mat => isObject(v) && 'mat_clone' in v
+export const isMat = (v: unknown): v is Mat => isObject(v) && 'mat_clone' in v
 const isMatrix = (v: unknown) => typeof v !== 'string' && typeof v !== 'boolean' && v !== undefined && !(Array.isArray(v) && v.some(isMat))
 const isListOfLists = (v: unknown) => Array.isArray(v) && v.every(Array.isArray)
 

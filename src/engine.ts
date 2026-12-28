@@ -2,6 +2,7 @@ import { checkArgument, fits, fromOpenCV, items, toOpenCV, toPixels, toRows } fr
 import { canRunOnGPU, canvasPass, planFor, type Plan } from './gpu-steps.ts'
 import { GPU, GPUProblem, OnGPU, type Shape } from './gpu.ts'
 import { classes } from './generated/signatures.ts'
+import { explain, outOfMemory, type Given } from './errors.ts'
 import { startOpenCV, type Mat, type OpenCV } from './opencv.ts'
 import { isPlainObject } from './plain-object.ts'
 import { signaturesOf } from './signature.ts'
@@ -39,6 +40,8 @@ export class Engine {
   #uses = new Map<number, number>()
   /** Starts when it is first needed. Nothing if there is no GPU, or once it has failed. */
   #gpu?: Promise<GPU | undefined>
+  /** What the current step was given, to explain what is wrong with it. */
+  #given: Given = []
   /** Images that are in OpenCV's memory as well as on the GPU. */
   #copies = new Map<Mat, OnGPU>()
 
@@ -77,7 +80,9 @@ export class Engine {
         this.healthy = false
         this.#gpu?.then((gpu) => gpu?.device.destroy())
       }
-      throw new Error(`${current}: ${stopped ? explain(this.#lastError() ?? reasonFor(error)) : (error as Error).message}`)
+      if (!stopped) throw new Error(`${current}: ${(error as Error).message}`)
+      const cause = this.#lastError() ?? reasonFor(error)
+      throw new Error(`${current}: ${explain(this.#cv, cause, this.#given)}`, { cause })
     }
   }
 
@@ -104,6 +109,7 @@ export class Engine {
     const known = learns && this.#results.get(id)?.values
     if (learns && !known && taught.has(id)) throw new Error('it forgot what it had learned, because an error made OpenCV start over. Make a new one')
 
+    this.#given = []
     await this.#bringBack(refsIn({ id, fn, args, calls }))
     const values = args.map((arg) => this.#resolve(arg))
     if (fn === 'gray') return [this.#gray(values[0] as Mat)]
@@ -305,6 +311,7 @@ export class Engine {
     const own = call[0] === '.' ? 1 : 0
     if (args.length > inputs.length) throw new Error(`takes at most ${inputs.length - own} arguments, not ${args.length - own}`)
     inputs.forEach((param, i) => checkArgument(cv, param, args[i]))
+    this.#given = inputs.slice(own).map(({ name }, i) => [name, args[i + own]])
 
     const used: Disposable[] = []
     const made: unknown[] = []
@@ -352,6 +359,7 @@ export class Engine {
   #gray(image: Mat): Mat {
     const cv = this.#cv
     if (image.channels() === 1) return image.mat_clone()
+    this.#given = [['src', image]]
     const gray = new cv.Mat()
     cv.cvtColor(image, gray, image.channels() === 4 ? cv.COLOR_BGRA2GRAY : cv.COLOR_BGR2GRAY)
     return gray
@@ -420,15 +428,7 @@ function copyOf(cv: OpenCV, value: any): unknown {
 
 /** Why OpenCV stopped, if it didn't say so itself. The parts that scripts/shrink.mjs leaves out stop at an "unreachable" instruction. */
 const reasonFor = ({ message }: WebAssembly.RuntimeError): string =>
-  /unreachable/i.test(message) ? 'this needs a part of OpenCV that is left out of our build' : 'OpenCV ran out of memory'
-
-/** "OpenCV(5.0.0) /src/color.cpp:92: error: (-15:Bad number) in function 'f'\n> Details" → "Bad number: Details" */
-function explain(message: string): string {
-  const [, code, before, after] = message.match(/error: \(-?\d+:(.*?)\) ?([\s\S]*?) ?in function '[^\n]*'\n?([\s\S]*)/) ?? []
-  if (code === undefined) return message.trim()
-  const details = `${before}\n${after}`.replace(/^>\s*/gm, '').replace(/\s+/g, ' ').trim()
-  return details ? `${code}: ${details}` : code
-}
+  /unreachable/i.test(message) ? 'this needs a part of OpenCV that is left out of our build' : outOfMemory
 
 async function open(source: Blob | RawPixels): Promise<ImageData> {
   if (!(source instanceof Blob)) {

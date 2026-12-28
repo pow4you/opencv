@@ -58,4 +58,4 @@ export interface Request { id: number; want: Want; ref: Ref; steps: Step[]; opti
 export type Want = 'image' | 'shape' | 'pixels' | 'numbers' | 'values' | 'saved'
 /** Sent when the page no longer uses an object that learns. */
 export interface Forget { forget: number }
-export type Reply = { id: number; value: unknown } | { id: number; error: string }
+export type Reply = { id: number; value: unknown } | { id: number; error: string; cause?: unknown }

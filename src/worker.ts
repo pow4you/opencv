@@ -20,7 +20,8 @@ async function answer(request: Request): Promise<void> {
     const pixels = want === 'pixels' ? (value as ImageData).data.buffer as ArrayBuffer : undefined
     self.postMessage({ id, value } satisfies Reply, { transfer: pixels ? [pixels] : [] })
   } catch (error) {
-    self.postMessage({ id, error: error instanceof Error ? error.message : String(error) } satisfies Reply)
+    const { message, cause } = error instanceof Error ? error : new Error(String(error))
+    self.postMessage({ id, error: message, cause } satisfies Reply)
   }
 }
 

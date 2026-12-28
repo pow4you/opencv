@@ -36,7 +36,7 @@ test('shape gives height, width and channels, like Python', async () => {
   assert.deepEqual(await image.shape(), [20, 30, 3])
   assert.deepEqual(await image.gray().shape(), [20, 30])
   assert.deepEqual(await image.cvtColor(cv.COLOR_BGR2BGRA).resize([7, 5]).shape(), [5, 7, 4])
-  await assert.rejects(image.gray().cvtColor(cv.COLOR_BGR2GRAY).shape(), /cvtColor: Bad number of channels/)
+  await assert.rejects(image.gray().cvtColor(cv.COLOR_BGR2GRAY).shape(), /cvtColor: this conversion starts from a color image/)
 })
 
 test('steps chain, also in the middle of a threshold', async () => {
@@ -101,7 +101,7 @@ test('the page keeps running during slow work', async () => {
 
 test('a wrong call explains itself, and the next call works', async () => {
   const image = await cv.imread(plain(4, 4, 120))
-  await assert.rejects(image.gray().cvtColor(cv.COLOR_BGR2GRAY).toArray(), /^Error: cvtColor: Bad number of channels: Invalid number of channels in input image/)
+  await assert.rejects(image.gray().cvtColor(cv.COLOR_BGR2GRAY).toArray(), /^Error: cvtColor: this conversion starts from a color image, but the image is gray/)
   await assert.rejects(image.blur('big' as never).toArray(), /^Error: blur: .*ksize/)
   assert.equal(await image.gray().countNonZero(), 16)
 })
@@ -119,6 +119,6 @@ test('memory never runs out, and nothing has to be freed', async () => {
 
 test('an image that can never fit gives an error, and the next call works', async () => {
   const dot = await cv.imread(plain(1, 1, 7))
-  await assert.rejects(dot.resize([30000, 30000]).shape(), /^Error: resize: Insufficient memory/)
+  await assert.rejects(dot.resize([30000, 30000]).shape(), { message: 'resize: OpenCV ran out of memory' })
   assert.deepEqual(await dot.resize([2, 2]).shape(), [2, 2, 3])
 })
