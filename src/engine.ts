@@ -67,7 +67,7 @@ export class Engine {
         this.healthy = false
         this.#gpu?.then((gpu) => gpu?.device.destroy())
       }
-      throw new Error(`${current}: ${stopped ? explain(this.#lastError()) : (error as Error).message}`)
+      throw new Error(`${current}: ${stopped ? explain(this.#lastError() ?? reasonFor(error)) : (error as Error).message}`)
     }
   }
 
@@ -315,8 +315,12 @@ function copyOf(cv: OpenCV, value: any): unknown {
   return copy
 }
 
+/** Why OpenCV stopped, if it didn't say so itself. The parts that scripts/shrink.mjs leaves out stop at an "unreachable" instruction. */
+const reasonFor = ({ message }: WebAssembly.RuntimeError): string =>
+  /unreachable/i.test(message) ? 'this needs a part of OpenCV that is left out of our build' : 'OpenCV ran out of memory'
+
 /** "OpenCV(5.0.0) /src/color.cpp:92: error: (-15:Bad number) in function 'f'\n> Details" → "Bad number: Details" */
-function explain(message = 'OpenCV ran out of memory'): string {
+function explain(message: string): string {
   const [, code, before, after] = message.match(/error: \(-?\d+:(.*?)\) ?([\s\S]*?) ?in function '[^\n]*'\n?([\s\S]*)/) ?? []
   if (code === undefined) return message.trim()
   const details = `${before}\n${after}`.replace(/^>\s*/gm, '').replace(/\s+/g, ' ').trim()

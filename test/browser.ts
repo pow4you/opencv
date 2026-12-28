@@ -1,5 +1,6 @@
 // Gives Node the two browser features the library needs: a real worker thread and ImageData.
 import { Worker as Thread } from 'node:worker_threads'
+import './files.ts'
 
 export let workersStarted = 0
 

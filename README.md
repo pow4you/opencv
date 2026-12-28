@@ -71,6 +71,12 @@ Where it differs from Python:
 
 Not included yet: text in other fonts, neural networks, and whatever [the OpenCV build](https://www.npmjs.com/package/@opencvjs/web) doesn't have, such as `SIFT`.
 
+## The download
+
+A page only loads a small script. OpenCV itself is a separate file, `opencv.wasm`, which the worker gets when the first image needs it. It is 7.2 MB, and 2.4 MB with gzip or 1.9 MB with Brotli. Check that your server compresses `.wasm` files, because not all of them do.
+
+The file is made from [an existing build](https://www.npmjs.com/package/@opencvjs/web) by leaving out code this library can't reach. That is about half of all the code, and most of it is for neural networks.
+
 ## Guiding rules
 
 1. Feels like Python. Same names and argument order where JS allows. Results are returned, never passed in.
@@ -93,7 +99,7 @@ Not included yet: text in other fonts, neural networks, and whatever [the OpenCV
 
 - `npm run dev` opens the demo page.
 - `npm test` checks the types and compares every function and method with Python's answers.
-- `npm run generate` rewrites `src/generated` from the OpenCV build. What it can't work out by itself is in `scripts/corrections.mjs` and `scripts/classes.mjs`.
+- `npm run generate` rewrites `src/generated` from the OpenCV build. What it can't work out by itself is in `scripts/corrections.mjs` and `scripts/classes.mjs`. Run it after using anything new from OpenCV in `src`, because `scripts/shrink.mjs` leaves out what isn't mentioned there.
 
 The comparison calls are in `test/parity/cases.json`. After changing them, record Python's answers again:
 

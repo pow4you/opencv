@@ -1,4 +1,4 @@
-import createOpenCV from '@opencvjs/web/lib/opencv_js.js'
+import createOpenCV from './generated/opencv.js'
 
 export interface Mat {
   rows: number
@@ -29,22 +29,41 @@ export interface OpenCV {
   [name: string]: any
 }
 
+let program: Promise<WebAssembly.Module> | undefined
+
+/** Get the program once, and use it again for every new start. */
+function getProgram(): Promise<WebAssembly.Module> {
+  program ??= download(new URL('./generated/opencv.wasm', import.meta.url))
+  program.catch(() => { program = undefined })
+  return program
+}
+
 /** Start a new copy of OpenCV. `lastError` tells why it stopped, which its own error doesn't say. */
 export async function startOpenCV(): Promise<{ cv: OpenCV; lastError(): string | undefined }> {
+  const module = await getProgram()
   let thrown = 0
-  // OpenCV reports a problem by throwing a C++ exception, but this build turns every one into
-  // "Aborted(undefined)". Listening in on the throw gives us the exception and its message.
-  const { instantiate } = WebAssembly
-  WebAssembly.instantiate = ((bytes: BufferSource, imports: Record<string, Record<string, Function>>) => {
-    for (const group of Object.values(imports)) for (const [key, original] of Object.entries(group)) {
-      if (original.name === '___cxa_throw') group[key] = (pointer: number, ...rest: unknown[]) => { thrown = pointer; return original(pointer, ...rest) }
+  const cv = await new Promise<OpenCV>((resolve, reject) => {
+    const instantiateWasm = (imports: Record<string, Record<string, Function>>, use: (instance: WebAssembly.Instance) => void) => {
+      // OpenCV reports a problem by throwing a C++ exception, but this build turns every one into
+      // "Aborted(undefined)". Listening in on the throw gives us the exception and its message.
+      for (const group of Object.values(imports)) for (const [key, original] of Object.entries(group)) {
+        if (original.name === '___cxa_throw') group[key] = (pointer: number, ...rest: unknown[]) => { thrown = pointer; return original(pointer, ...rest) }
+      }
+      WebAssembly.instantiate(module, imports as WebAssembly.Imports).then(use).catch(reject)
     }
-    return instantiate(bytes, imports as WebAssembly.Imports)
-  }) as typeof WebAssembly.instantiate
+    createOpenCV({ printErr() {}, instantiateWasm }).then(resolve, reject)
+  })
+  return { cv, lastError: () => (thrown ? cv.exceptionFromPtr(thrown).msg : undefined) }
+}
+
+async function download(url: URL): Promise<WebAssembly.Module> {
   try {
-    const cv = await createOpenCV({ printErr() {} }) as OpenCV
-    return { cv, lastError: () => (thrown ? cv.exceptionFromPtr(thrown).msg : undefined) }
-  } finally {
-    WebAssembly.instantiate = instantiate
+    const response = await fetch(url)
+    if (!response.ok) throw new Error(`the server answered ${response.status}`)
+    // Browsers can compile while they download, but only if the server knows what kind of file this is.
+    if (response.headers.get('content-type') === 'application/wasm') return await WebAssembly.compileStreaming(response)
+    return await WebAssembly.compile(await response.arrayBuffer())
+  } catch (error) {
+    throw new Error(`OpenCV could not be downloaded from ${url.href}: ${(error as Error).message}`)
   }
 }
