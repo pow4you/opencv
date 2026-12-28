@@ -1,7 +1,9 @@
-import { Engine } from './engine.ts'
+import { Engine, refsIn } from './engine.ts'
+import { needsModels } from './models.ts'
 import type { Forget, Reply, Request } from './types.ts'
 
-let engine: Promise<Engine> | undefined
+/** OpenCV, and the larger version of it that can run models. Each one starts when it is first needed. */
+const engines: { normal?: Promise<Engine>; models?: Promise<Engine> } = {}
 let queue = Promise.resolve()
 
 // One request at a time, so that no other work can free memory an unfinished one is using.
@@ -10,7 +12,8 @@ self.onmessage = ({ data }: MessageEvent<Request | Forget>) => {
 }
 
 async function forget({ forget: id }: Forget): Promise<void> {
-  (await engine?.catch(() => undefined))?.forget(id)
+  // Everything that learns is in the normal one.
+  (await engines.normal?.catch(() => undefined))?.forget(id)
 }
 
 async function answer(request: Request): Promise<void> {
@@ -25,15 +28,30 @@ async function answer(request: Request): Promise<void> {
   }
 }
 
+/** Follow the steps with the OpenCV that can do them. The larger one can do all of them, so only things that learn need both. */
 async function run(request: Request): Promise<unknown> {
-  engine ??= Engine.start()
-  let current: Engine | undefined
+  const { steps } = request
+  const withModels = new Set<number>()
+  for (const step of steps) if (needsModels(step.fn) || refsIn(step).some(({ step: id }) => withModels.has(id))) withModels.add(step.id)
+  if (withModels.size === 0) return runWith('normal', request)
+  if (!steps.some((step) => step.learns)) return runWith('models', request)
+
+  const saved = new Map<number, unknown[]>()
+  for (const { step } of refsIn(steps.at(-1)!)) {
+    if (withModels.has(step)) saved.set(step, await runWith('models', { ...request, want: 'saved', ref: { step, out: 0 } }) as unknown[])
+  }
+  return runWith('normal', { ...request, steps: steps.map((step) => (saved.has(step.id) ? { id: step.id, fn: 'saved', args: saved.get(step.id)! } : step)) })
+}
+
+async function runWith(kind: 'normal' | 'models', request: Request): Promise<unknown> {
+  engines[kind] ??= Engine.start({ withModels: kind === 'models' })
+  let engine: Engine | undefined
   try {
-    current = await engine
-    return await current.run(request)
+    engine = await engines[kind]
+    return await engine.run(request)
   } finally {
     // An error inside OpenCV leaves its memory in an unknown state. Every request
     // has all the steps to start over, so the next one simply gets a fresh copy of OpenCV.
-    if (!current?.healthy) engine = undefined
+    if (!engine?.healthy) engines[kind] = undefined
   }
 }

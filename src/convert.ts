@@ -1,4 +1,6 @@
 import { classes, settings } from './generated/signatures.ts'
+import { howToPick } from './errors.ts'
+import { fileFor } from './files.ts'
 import type { Mat, OpenCV } from './opencv.ts'
 import type { Param } from './signature.ts'
 
@@ -24,6 +26,8 @@ const accepts: Record<string, [check: (v: unknown) => boolean, words: string]> =
   Flags: [(v) => typeof v === 'number', 'a number'],
   bool: [(v) => typeof v === 'boolean' || typeof v === 'number', 'true or false'],
   string: [(v) => typeof v === 'string', 'text'],
+  // The worker has read the file before it checks this.
+  Model: [(v) => v instanceof Uint8Array, 'a file or another Blob, like the one from fetch(url).then((r) => r.blob())'],
   Point: [isPoint, 'a point like [x, y]'],
   Size: [isSize, 'a size like [width, height]'],
   Rect: [(v) => isNumbers(v, 4) || (isObject(v) && 'x' in v && 'width' in v), 'a rectangle like [x, y, width, height]'],
@@ -78,6 +82,7 @@ export function toOpenCV(cv: OpenCV, type: string, value: any, used: Disposables
     case 'RotatedRect': return Array.isArray(value) ? { center: toPoint(value[0]), size: toSize(value[1]), angle: value[2] } : value
     case 'Scalar': return toScalar(value)
     case 'TermCriteria': return { type: value[0], maxCount: value[1], epsilon: value[2] }
+    case 'Model': return fileFor(cv, value, 'onnx', used)
     case 'bool': return Boolean(value)
     case 'int': return Number(value)
     // The build wants an enum object here. It quietly takes a plain number for 0.
@@ -171,19 +176,47 @@ function numbersOf(cv: OpenCV, mat: Mat) {
   }
 }
 
-export function toRows(cv: OpenCV, mat: Mat): number[][] {
-  if (mat.rows * mat.cols === 0) return []
-  const whole = mat.isContinuous() ? mat : mat.mat_clone()
+/** The numbers as a list of rows, or as lists in lists for an array with more dimensions. */
+export function toLists(cv: OpenCV, mat: Mat): any[] {
+  if (mat.total() === 0) return []
+  // Some models answer in 64-bit whole numbers. Those become ordinary numbers, like they would be in Python.
+  const isKnown = mat.depth() <= cv.CV_64F
+  const whole = mat.isContinuous() && isKnown ? mat : new cv.Mat()
+  if (whole !== mat) mat.convertTo(whole, isKnown ? -1 : cv.CV_64F)
   const numbers = numbersOf(cv, whole)
-  const width = mat.cols * mat.channels()
-  const rows = Array.from({ length: mat.rows }, (_, y) => Array.from(numbers.subarray(y * width, (y + 1) * width)))
+  const sizes = mat.matSize.length > 2 ? mat.matSize : [mat.rows, mat.cols]
+  const split = (from: number, [count, ...rest]: number[]): any[] => {
+    const size = rest.reduce((product, n) => product * n, mat.channels())
+    return rest.length ? Array.from({ length: count }, (_, i) => split(from + i * size, rest)) : Array.from(numbers.subarray(from, from + count * size))
+  }
+  const lists = split(0, sizes)
   if (whole !== mat) whole.delete()
-  return rows
+  return lists
+}
+
+/** A part of an array as a new image, picked like `array[0, 2]` in Python. */
+export function partOf(cv: OpenCV, mat: Mat, indexes: number[]): Mat {
+  const sizes = mat.matSize, left = sizes.slice(indexes.length)
+  if (indexes.length > sizes.length) throw new Error(`this has only ${sizes.length} dimensions: ${sizes.join(' × ')}`)
+  if (left.length > 2) throw new Error(`this picks ${left.join(' × ')} numbers, but a picture has 2 dimensions. Give ${left.length - 2} more number${left.length > 3 ? 's' : ''}`)
+  let start = 0
+  indexes.forEach((index, i) => {
+    if (!Number.isInteger(index) || index < -sizes[i] || index >= sizes[i]) throw new Error(`there is no ${index} here, only 0 to ${sizes[i] - 1}`)
+    start = start * sizes[i] + (index < 0 ? index + sizes[i] : index)
+  })
+  const [cols, rows = 1] = left.length ? left.toReversed() : [1]
+  const whole = mat.isContinuous() ? mat : mat.mat_clone()
+  const part = new cv.Mat(rows, cols, mat.type())
+  const size = rows * cols * mat.elemSize()
+  part.data.set(whole.data.subarray(start * size, (start + 1) * size))
+  if (whole !== mat) whole.delete()
+  return part
 }
 
 /** Pixels for a canvas. Numbers other than bytes are scaled the way OpenCV's imshow does it. */
 export function toPixels(cv: OpenCV, mat: Mat): { data: Uint8ClampedArray; width: number; height: number } {
   const colors: Record<number, number> = { 1: cv.COLOR_GRAY2RGBA, 3: cv.COLOR_BGR2RGBA, 4: cv.COLOR_BGRA2RGBA }
+  if (mat.matSize.length > 2) throw new Error(`this is not a picture, but ${mat.matSize.join(' × ')} numbers. ${howToPick(mat)}`)
   const code = colors[mat.channels()]
   if (code === undefined || mat.rows * mat.cols === 0) throw new Error(`this is not a picture (${mat.rows} rows, ${mat.cols} columns, ${mat.channels()} channels)`)
   const bytes = new cv.Mat(), rgba = new cv.Mat()
@@ -207,7 +240,7 @@ export function fromOpenCV(cv: OpenCV, type: string, value: any): unknown {
   if (type === 'MatVector') return items(value)
   // The points of a contour are below each other, but the corners of a marker are next to each other.
   if (type === 'Contours') return items(value).map((mat) => {
-    const numbers = toRows(cv, mat as Mat).flat()
+    const numbers = toLists(cv, mat as Mat).flat()
     ;(mat as Mat).delete()
     return Array.from({ length: numbers.length / 2 }, (_, i) => ({ x: numbers[i * 2], y: numbers[i * 2 + 1] }))
   })

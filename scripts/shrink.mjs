@@ -1,4 +1,5 @@
-// Writes src/generated/opencv.wasm and opencv.js: the OpenCV build, without what our API can't reach.
+// Writes src/generated/opencv.wasm and opencv.js: the OpenCV build, without what most pages don't need.
+// The whole build is in opencv-models.wasm, for pages that use neural networks.
 //
 // Almost half of the build is for neural networks. Functions can only be left out if nothing
 // else needs them, so this starts at everything our API calls, and follows each
@@ -7,6 +8,7 @@
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { gzipSync } from 'node:zlib'
 import { classes } from '../src/generated/signatures.ts'
+import { needsModels } from '../src/models.ts'
 
 /** Neural networks and the file formats they come in, by the names of their files and classes. */
 const leftOut = {
@@ -48,9 +50,10 @@ export default function createOpenCV(options: {
 `)
 const program = await writeUntilItStarts()
 writeFileSync(new URL('opencv.wasm', out), program)
+writeFileSync(new URL('opencv-models.wasm', out), bytes)
 const mb = (size) => `${(size / 1e6).toFixed(1)} MB`
 const sizes = (file) => `${mb(file.length)}, or ${mb(gzipSync(file, { level: 9 }).length)} compressed`
-console.log(`kept ${kept.size} of ${functions.length} functions: ${sizes(program)}, instead of ${sizes(bytes)}`)
+console.log(`kept ${kept.size} of ${functions.length} functions: ${sizes(program)}\nwith models: ${sizes(bytes)}`)
 
 /** The program, and the functions it offers to JavaScript while it starts. */
 async function readBuild() {
@@ -88,7 +91,7 @@ async function readBuild() {
 function slotsOfAPI() {
   const folder = new URL('../src/', import.meta.url)
   const ours = readdirSync(folder, { recursive: true }).filter((f) => f.endsWith('.ts') && !f.endsWith('constants.ts')).map((f) => readFileSync(new URL(f, folder), 'utf8'))
-  const mentioned = new Set([...ours, after].join('\n').match(/\w+/g))
+  const mentioned = new Set([...ours, after].join('\n').match(/\w+/g).filter((name) => !needsModels(name)))
   const all = registered.filter(({ className }) => className)
   const usedClasses = new Set(all.filter(({ className }) => mentioned.has(className)).map(({ owner }) => owner))
   // Classes also use what they inherit. This loop also visits what it adds.
@@ -180,7 +183,7 @@ async function writeUntilItStarts() {
     const problem = await new Promise((resolve) => {
       const instantiateWasm = async (imports, use) => { try { use(await WebAssembly.instantiate(module, imports)) } catch (error) { resolve(error) } }
       load({ printErr() {}, instantiateWasm }).then((cv) => {
-        for (const name of Object.values(classes)) {
+        for (const name of Object.values(classes).filter((name) => !needsModels(name))) {
           try { new cv[name]().delete() } catch (error) { if (leftOutFunction(error)) throw error }
         }
       }).then(resolve, resolve)

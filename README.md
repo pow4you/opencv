@@ -9,7 +9,7 @@ cv.imread(file)
   .then(img => img.gray().blur(5).canny(50, 150).toImageData())
 ```
 
-It wraps 182 functions and 32 classes of OpenCV 5. They run in a worker, and there is nothing to free. The slowest filters can use the GPU.
+It wraps 183 functions and 33 classes of OpenCV 5. They run in a worker, and there is nothing to free. The slowest filters can use the GPU.
 
 ## Using it
 
@@ -59,6 +59,32 @@ const background = cv.createBackgroundSubtractorMOG2()
 for await (const frame of frames) show(await background.apply(frame))
 ```
 
+Models work too: ONNX files, TensorFlow Lite, and frozen TensorFlow graphs.
+
+```js
+const net = await cv.readNetFromONNX(file) // a File or Blob, like fetch(url).then((r) => r.blob())
+
+// Every model wants its own size and range of numbers. Its documentation says which.
+net.setInput(img.blobFromImage(1 / 255, [224, 224], [0, 0, 0], true))
+const scores = await net.forward().toArray()
+
+// Results can have more than 2 dimensions. at() picks a part, like mask[0, 2] in Python.
+const mask = net.forward('mask').at(0, 2).resize([640, 480])
+
+// Several outputs from one run.
+const [boxes, labels] = await net.forward(['boxes', 'labels'])
+```
+
+`FaceDetectorYN_create` finds faces with [YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet), OpenCV's own model for them. The library doesn't come with any models, but the demo has this one.
+
+```js
+const small = img.resize([640, 480])
+const [, faces] = await cv.FaceDetectorYN_create(model, '', [640, 480]).detect(small)
+for (const [x, y, width, height] of await faces.toArray()) console.log(x, y, width, height)
+```
+
+Shrink large photos first, like here. 640 × 480 takes less than 0.1 seconds, but a photo of 4000 × 3000 needs more memory than OpenCV has.
+
 If a call is wrong, its promise fails with an error that says why. OpenCV's own words are in the error's `cause`.
 
 ```js
@@ -73,16 +99,21 @@ Where it differs from Python:
 - There are no keyword arguments. Optional arguments can only be left out from the end.
 - In a chain, `threshold` gives just the image. `cv.threshold` gives `[value, image]`, like Python.
 - Points in results are `{ x, y }`, and sizes are `{ width, height }`. As arguments, `[x, y]` and `[width, height]` work too, and one number is a square size.
-- Functions from `cv.fisheye` start with `fisheye_`. Everything from `cv.aruco`, `cv.barcode` and `cv.segmentation` is directly on `cv`.
+- Functions from `cv.fisheye` start with `fisheye_`. Everything from `cv.aruco`, `cv.barcode`, `cv.dnn` and `cv.segmentation` is directly on `cv`.
+- `setInput` takes no scale or mean, because OpenCV 5 only accepts those in `blobFromImage`.
 - Classes that Python makes without a `create` function need `new`, like `new cv.QRCodeDetector()`.
 
-Not included yet: text in other fonts, neural networks, and whatever [the OpenCV build](https://www.npmjs.com/package/@opencvjs/web) doesn't have, such as `SIFT`.
+Not included yet: text in other fonts, `readNet`, which only picks one of the functions above, and whatever [the OpenCV build](https://www.npmjs.com/package/@opencvjs/web) doesn't have, such as `SIFT` and `NMSBoxes`.
 
 ## The download
 
 A page only loads a small script. OpenCV itself is a separate file, `opencv.wasm`, which the worker gets when the first image needs it. It is 7.2 MB, and 2.4 MB with gzip or 1.9 MB with Brotli. Check that your server compresses `.wasm` files, because not all of them do.
 
 The file is made from [an existing build](https://www.npmjs.com/package/@opencvjs/web) by leaving out code this library can't reach. That is about half of all the code, and most of it is for neural networks.
+
+Pages that use a model get `opencv-models.wasm` as well, which has everything. It is 12.0 MB, and 3.5 MB with gzip or 2.6 MB with Brotli. The worker only asks for it when the first model is opened.
+
+Models run in the worker, but not on the GPU. One as large as MobileNet (17 MB) takes about 0.1 seconds for a picture on an Apple computer, where Python needs 0.01. Files up to about 200 MB fit in OpenCV's memory.
 
 ## On the GPU
 
@@ -135,8 +166,9 @@ The pixels are exactly the same as those of the normal version, except for `bila
 - `/test/gpu.html` on the demo server compares the GPU with the normal version and times both. Open it after changing `src/gpu.ts` or `src/gpu-steps.ts`, because `npm test` has no GPU.
 - `npm run generate` rewrites `src/generated` from the OpenCV build. What it can't work out by itself is in `scripts/corrections.mjs` and `scripts/classes.mjs`. Run it after using anything new from OpenCV in `src`, because `scripts/shrink.mjs` leaves out what isn't mentioned there.
 
-The comparison calls are in `test/parity/cases.json`. After changing them, record Python's answers again:
+The comparison calls are in `test/parity/cases.json`, and the small models they use are made by `test/parity/models.py`. After changing them, record Python's answers again:
 
 ```bash
+uv run --with 'opencv-python-headless==5.0.*' python test/parity/models.py
 uv run --with 'opencv-python-headless==5.0.*' python test/parity/make.py
 ```

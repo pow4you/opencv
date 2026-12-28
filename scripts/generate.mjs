@@ -9,7 +9,7 @@ const listTypes = {
   MatVector: 'InputArray[]', IntMatVector: 'InputArray[]', Contours: 'InputArray[]', KeyPointVector: 'KeyPoint[]', KeyPointVectorVector: 'KeyPoint[][]',
   DMatchVector: 'DMatch[]', DMatchVectorVector: 'DMatch[][]', CharVectorVector: 'number[][]', Numbers: 'number[]',
 }
-const plainTypes = { int: 'number', Flags: 'number', double: 'number', bool: 'boolean', string: 'string', Moments: 'Moments' }
+const plainTypes = { Model: 'Blob', int: 'number', Flags: 'number', double: 'number', bool: 'boolean', string: 'string', Moments: 'Moments' }
 
 const build = await readBuild()
 const declared = readTypeFiles()
@@ -159,7 +159,7 @@ function classOf(name, { about, make, new: maker, methods = {}, changes = {}, un
     const { params, returned } = parse(line)
     const fewest = Math.min(...all.map((types) => types.length - 1))
     // The build only knows matrices and lists of them. We are more exact about what is in them.
-    const loose = (type) => type.replace(/^(Byte|Int)Mat/, 'Mat').replace('Contours', 'MatVector')
+    const loose = (type) => type.replace(/^(Byte|Int)Mat/, 'Mat').replace('Contours', 'MatVector').replace('Model', 'string')
     const fits = all.some(([result, ...types]) => (returned === result || result === 'any') && params.length === types.length && params.every((p, i) => loose(p.type) === types[i]))
       && params.every((p, i) => !p.optional || p.fallback || p.way === '<>' || i >= fewest)
     if (!fits) throw new Error(`${name}.${what} does not fit the build: ${all.map((types) => `${types.slice(1)} -> ${types[0]}`).join(' or ')}`)

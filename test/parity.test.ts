@@ -27,6 +27,8 @@ const kinds: Record<string, (v: any) => unknown> = {
   ramp256: () => Array.from({ length: 256 }, (_, i) => [i]),
   bend: (axis) => Array.from({ length: 205 }, (_, y) => Array.from({ length: 205 }, (_, x) => (axis === 'x' ? x : y + 8 * Math.sin((Math.PI * x) / 204) - 4))),
   list: (v: Json[]) => Promise.all(v.map(value)),
+  model: (name) => new Blob([readFileSync(new URL(`./parity/models/${name}`, import.meta.url))]),
+  names: (v: string[]) => v,
   params: async ([, settings]) => Object.fromEntries(await Promise.all(Object.entries(settings).map(async ([key, v]) => [key, await value(v as Json)]))),
   with: withCalls,
   f32: (v) => Float32Array.from(v),
@@ -104,7 +106,7 @@ async function run([name, ...rest]: Call): Promise<unknown> {
 /** Everything a call returned, as one flat list of numbers. */
 async function numbers(result: any): Promise<number[]> {
   if (result === undefined || result === null) return []
-  if (result instanceof cv.Image) return (await result.toArray()).flat()
+  if (result instanceof cv.Image) return (await result.toArray()).flat(Infinity) as number[]
   if (typeof result === 'string') return [...result].map((letter) => letter.charCodeAt(0))
   // OpenCV gives the fields of these in another order than Python.
   if ('imgIdx' in Object(result) || 'minArea' in Object(result)) result = Object.keys(result).sort().map((key) => (result as Record<string, unknown>)[key])
@@ -148,6 +150,7 @@ test('every function and method is compared with Python', () => {
   // Build information describes the build itself, so there is nothing to compare.
   // The seed is set before every call above: randu and randn would differ without it.
   const exempt = new Set(['getBuildInformation', 'setRNGSeed'])
-  const missing = Object.keys(signatures).filter((name) => !compared.has(name) && !exempt.has(name))
+  const models = [...Object.keys(cv).filter((name) => name.startsWith('readNet')), 'Net.setInput', 'Net.forward', 'Net.getUnconnectedOutLayersNames']
+  const missing = [...Object.keys(signatures), ...models].filter((name) => !compared.has(name) && !exempt.has(name))
   assert.deepEqual(missing, [])
 })

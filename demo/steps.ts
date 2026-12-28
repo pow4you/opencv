@@ -1,5 +1,8 @@
 import * as cv from '../src/index.ts'
 
+/** OpenCV's own model for faces: https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet */
+const faceModel = async () => (await fetch(new URL('./models/face_detection_yunet_2023mar.onnx', import.meta.url))).blob()
+
 export const steps: Record<string, (img: cv.Image) => cv.Image | Promise<cv.Image>> = {
   Original: (img) => img,
   Gray: (img) => img.gray(),
@@ -14,5 +17,17 @@ export const steps: Record<string, (img: cv.Image) => cv.Image | Promise<cv.Imag
   Points: async (img) => {
     const points = await cv.ORB_create(500).detect(img)
     return img.drawKeypoints(points, null, [60, 60, 255], cv.DrawMatchesFlags_DRAW_RICH_KEYPOINTS)
+  },
+  Faces: async (img) => {
+    // Look at a smaller picture, because a whole photo would take seconds, or more memory than there is.
+    const [height, width] = await img.shape()
+    const scale = Math.min(1, 640 / Math.max(width, height))
+    const size = { width: Math.round(width * scale), height: Math.round(height * scale) }
+    const [, faces] = await cv.FaceDetectorYN_create(await faceModel(), '', size, 0.7).detect(img.resize(size))
+    for (const face of await faces.toArray()) {
+      const [x, y, w, h] = face.map((n) => Math.round(n / scale))
+      img = img.rectangle([x, y, w, h], [60, 60, 255], Math.ceil(2 / scale))
+    }
+    return img
   },
 }

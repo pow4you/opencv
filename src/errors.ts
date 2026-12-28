@@ -16,13 +16,17 @@ export const outOfMemory = 'OpenCV ran out of memory'
 export function explain(cv: OpenCV, message: string, given: Given): string {
   const { kind, details } = read(message)
   const facts = factsOf(cv, given)
+  const { images } = facts
+  const notFlat = images.find(({ matSize }) => matSize.length > 2)
+  const pick = notFlat && `this works on a picture, but ${nameOf(given.find(([, value]) => value === notFlat)?.[0] ?? 'one of the images', given)} has ${sizeOf(notFlat)} numbers. ${howToPick(notFlat)}`
+  if (pick && images.length === 1) return pick
   for (const [pattern, say] of rules) {
     const found = details.match(pattern)
     const words = found && say(facts, found)
     if (words) return words
   }
   const words = whatFailed(conditionIn(kind, details), facts)
-  if (words) return words
+  if (words ?? pick) return (words ?? pick)!
   // The rest of these messages repeats the check, after a sentence that is clear by itself.
   const sentence = details.replace(/(?<=\w) \(expected: '.*$/, '')
   return !kind || /^(Unspecified error|Bad argument|Bad flag)/.test(kind) ? sentence : details ? `${kind}: ${sentence}` : kind
@@ -254,7 +258,10 @@ const ways: Record<Aspect, { words: string; of(mat: Mat): string }> = {
   numbers: { words: 'kind of numbers', of: (mat) => `has ${numbersIn(mat.depth())}` },
 }
 
-const sizeOf = ({ cols, rows }: Mat): string => `${cols} × ${rows}`
+const sizeOf = ({ cols, rows, matSize }: Mat): string => (matSize.length > 2 ? matSize.join(' × ') : `${cols} × ${rows}`)
+
+/** For results of models, which have more than two dimensions. */
+export const howToPick = ({ matSize }: Mat): string => `Pick a part of it with at(), like at(${matSize.slice(2).fill(0).join(', ')})`
 
 const shapeOf = (value: unknown): [rows: number, cols: number] =>
   isMat(value) ? [value.rows, value.cols] : [(value as unknown[]).length, [(value as unknown[])[0]].flat().length]
@@ -267,7 +274,7 @@ const constantFor = (depth: number): string => depths[depth] ?? `type ${depth}`
 const numbersIn = (depth: number): string => kindOfNumbers(constantFor(depth))
 
 /** What the name of a type means, like CV_32F. */
-function kindOfNumbers(name: string): string {
+export function kindOfNumbers(name: string): string {
   const [, bits, kind] = name.match(/^CV_(\d+)([USF])$/) ?? []
   if (!bits) return `numbers of ${name}`
   const words = kind === 'F' ? 'floats' : bits === '32' ? 'whole numbers' : 'numbers'

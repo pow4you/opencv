@@ -28,6 +28,15 @@ test('starting over after an error does not download it again', async () => {
   assert.equal(downloads, 1)
 })
 
+test('the larger file, for models, is only downloaded when one is used', async () => {
+  const asked: string[] = []
+  globalThis.fetch = ((url: URL) => { asked.push(url.pathname.split('/').at(-1)!); return fetchFile(url) }) as typeof fetch
+  await works(await Engine.start({ withModels: true }))
+  await works(await Engine.start({ withModels: true }))
+  await works(await Engine.start())
+  assert.deepEqual(asked, ['opencv-models.wasm'])
+})
+
 test('the download stays small', async () => {
   const file = await readFile(new URL('../src/generated/opencv.wasm', import.meta.url))
   assert.ok(gzipSync(file).length < 2_500_000)

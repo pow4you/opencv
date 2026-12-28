@@ -49,6 +49,8 @@ export const bitwise_not = wrap('bitwise_not') as (src: InputArray, mask?: Input
 export const bitwise_or = wrap('bitwise_or') as (src1: InputArray, src2: InputArray, mask?: InputArray) => Image
 export const bitwise_xor = wrap('bitwise_xor') as (src1: InputArray, src2: InputArray, mask?: InputArray) => Image
 export const blendLinear = wrap('blendLinear') as (src1: InputArray, src2: InputArray, weights1: InputArray, weights2: InputArray) => Image
+/** if `crop` is true, input image is resized so one side after resize is equal to corresponding dimension in `size` and another one is equal or larger. */
+export const blobFromImage = wrap('blobFromImage') as (image: InputArray, scalefactor?: number, size?: SizeLike, mean?: ScalarLike, swapRB?: boolean, crop?: boolean, ddepth?: number) => Image
 export const blur = wrap('blur') as (src: InputArray, ksize: SizeLike, anchor?: PointLike, borderType?: number) => Image
 /** The function calculates and returns the minimal up-right bounding rectangle for the specified point set or non-zero pixels of gray-scale image. */
 export const boundingRect = wrap('boundingRect') as (array: InputArray) => Promise<Rect>
@@ -346,6 +348,8 @@ export interface ImageMethods {
   bitwise_or(src2: InputArray, mask?: InputArray): Image
   bitwise_xor(src2: InputArray, mask?: InputArray): Image
   blendLinear(src2: InputArray, weights1: InputArray, weights2: InputArray): Image
+  /** if `crop` is true, input image is resized so one side after resize is equal to corresponding dimension in `size` and another one is equal or larger. */
+  blobFromImage(scalefactor?: number, size?: SizeLike, mean?: ScalarLike, swapRB?: boolean, crop?: boolean, ddepth?: number): Image
   blur(ksize: SizeLike, anchor?: PointLike, borderType?: number): Image
   /** The function calculates and returns the minimal up-right bounding rectangle for the specified point set or non-zero pixels of gray-scale image. */
   boundingRect(): Promise<Rect>

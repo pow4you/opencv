@@ -68,6 +68,12 @@ export const classes = {
     },
   },
 
+  FaceDetectorYN: {
+    about: "Finds faces, with OpenCV's YuNet model. Each row of the result is a face: x, y, width, height, the x and y of five points (the eyes, the nose and the corners of the mouth), and how sure it is.",
+    make: 'FaceDetectorYN_create', new: 'model:Model config:string input_size:Size score_threshold?:double nms_threshold?:double top_k?:int',
+    methods: { detect: 'image:Mat >faces:Mat -> int' },
+  },
+
   Dictionary: {
     about: 'A set of ArUco markers that are easy to tell apart. Get one from getPredefinedDictionary.', new: 'bytesList:ByteMat markerSize:int maxcorr:int',
     methods: {

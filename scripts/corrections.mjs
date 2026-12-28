@@ -13,9 +13,9 @@ export const internal = [
 /** Public, but this build can't return the clipped points, which are the reason to call it. */
 export const broken = ['clipLine']
 
-/** Public, but these need a font or a neural network from a file, which can't be loaded yet. */
+/** Public, but these need a file. A font can't be loaded yet, and src/net.ts has the ones for models. */
 export const needsFiles = [
-  'putText1', 'blobFromImage',
+  'putText1',
   'readNet', 'readNet1', 'readNetFromONNX', 'readNetFromONNX1', 'readNetFromTFLite',
   'readNetFromTFLite1', 'readNetFromTensorflow', 'readNetFromTensorflow1',
 ]

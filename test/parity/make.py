@@ -78,6 +78,8 @@ KINDS = {
     'words': lambda n: np.uint8([[(y * y * 37 + x * x * 11 + x * y * n) % 251 for x in range(32)] for y in range(20)]),
     'ramp256': lambda _: np.float32([[i] for i in range(256)]),
     'list': lambda v: [value(item) for item in v],
+    'model': lambda name: str(HERE / 'models' / name),
+    'names': list,
     'ramp': ramp, 'marks': marks, 'seeds': seeds, 'bend': bend, 'params': params, 'with': with_calls,
 }
 cv2.setNumThreads(1)  # so that sums are always added up in the same order
@@ -106,7 +108,7 @@ def value(v):
 
 
 def module_of(name):
-    return next(m for m in (cv2, cv2.aruco, cv2.barcode, cv2.segmentation) if hasattr(m, name))
+    return next(m for m in (cv2, cv2.aruco, cv2.barcode, cv2.segmentation, cv2.dnn) if hasattr(m, name))
 
 
 def function(name):

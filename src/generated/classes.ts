@@ -256,6 +256,22 @@ export class BarcodeDetector extends GraphicalCodeDetector {
   detectAndDecodeWithType(img: InputArray): Promise<[boolean, string[], string[], Image]> { return this.call('BarcodeDetector.detectAndDecodeWithType', [img]) }
 }
 
+/** Finds faces, with OpenCV's YuNet model. Each row of the result is a face: x, y, width, height, the x and y of five points (the eyes, the nose and the corners of the mouth), and how sure it is. */
+export class FaceDetectorYN extends Tool {
+  constructor(model: Blob, config: string, input_size: SizeLike, score_threshold?: number, nms_threshold?: number, top_k?: number) { super('FaceDetectorYN', [model, config, input_size, score_threshold, nms_threshold, top_k]) }
+  detect(image: InputArray): Promise<[number, Image]> { return this.call('FaceDetectorYN.detect', [image]) }
+  getInputSize(): Promise<Size> { return this.call('FaceDetectorYN.getInputSize', []) }
+  getNMSThreshold(): Promise<number> { return this.call('FaceDetectorYN.getNMSThreshold', []) }
+  getScoreThreshold(): Promise<number> { return this.call('FaceDetectorYN.getScoreThreshold', []) }
+  getTopK(): Promise<number> { return this.call('FaceDetectorYN.getTopK', []) }
+  setInputSize(inputSize: SizeLike): this { return this.change('FaceDetectorYN.setInputSize', [inputSize]) }
+  setNMSThreshold(nmsThreshold: number): this { return this.change('FaceDetectorYN.setNMSThreshold', [nmsThreshold]) }
+  setScoreThreshold(scoreThreshold: number): this { return this.change('FaceDetectorYN.setScoreThreshold', [scoreThreshold]) }
+  setTopK(topK: number): this { return this.change('FaceDetectorYN.setTopK', [topK]) }
+}
+/** Finds faces, with OpenCV's YuNet model. Each row of the result is a face: x, y, width, height, the x and y of five points (the eyes, the nose and the corners of the mouth), and how sure it is. */
+export const FaceDetectorYN_create = (model: Blob, config: string, input_size: SizeLike, score_threshold?: number, nms_threshold?: number, top_k?: number): FaceDetectorYN => new FaceDetectorYN(model, config, input_size, score_threshold, nms_threshold, top_k)
+
 /** A set of ArUco markers that are easy to tell apart. Get one from getPredefinedDictionary. */
 export class Dictionary extends Tool {
   constructor(bytesList: InputArray, markerSize: number, maxcorr: number) { super('Dictionary', [bytesList, markerSize, maxcorr]) }

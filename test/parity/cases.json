@@ -58,7 +58,10 @@
     "hdr": [{"with": [["createMergeDebevec"]]}, "process", "$shots", "$times"],
     "moved": ["warpAffine", "$texture", [[1, 0, 12], [0, 1, 8]], [168, 140]],
     "mog": ["createBackgroundSubtractorMOG2", 20, 16, true],
-    "tracker": ["TrackerMIL_create"]
+    "tracker": ["TrackerMIL_create"],
+    "blob": ["blobFromImage", "$photo", 0.004, [0, 0], [0, 0, 0], true],
+    "blob8": ["blobFromImage", "$photo", 0.004, [8, 8]],
+    "framed": ["copyMakeBorder", "$photo", 22, 22, 20, 20, "#BORDER_REFLECT_101"]
   },
   "cases": [
     ["CamShift", "$gray", [6, 6, 10, 8], [3, 10, 1]],
@@ -369,6 +372,20 @@
     ["setGet", ["createTonemapReinhard"], {"Intensity": 2, "LightAdaptation": 0.5, "ColorAdaptation": 0.25}],
     ["setGet", ["FastFeatureDetector_create"], {"Threshold": 20, "NonmaxSuppression": false, "Type": "#FastFeatureDetector_TYPE_5_8"}],
     ["setGet", ["GFTTDetector_create"], {"MaxFeatures": 9, "QualityLevel": 0.5, "MinDistance": 3, "BlockSize": 5, "HarrisDetector": true, "K": 0.25}],
-    ["setGet", ["MSER_create"], {"Delta": 6, "MinArea": 40, "MaxArea": 999, "Pass2Only": true}]
+    ["setGet", ["MSER_create"], {"Delta": 6, "MinArea": 40, "MaxArea": 999, "Pass2Only": true}],
+    ["blobFromImage", "$photo"],
+    ["blobFromImage", "$photo", 0.5, [16, 12], [10, 20, 30], true, true],
+    ["blobFromImage", "$gray", 1, [24, 20], [0], false, false, "#CV_8U"],
+    [{"with": [["readNetFromONNX", {"model": "small.onnx"}], ["setInput", "$blob"]]}, "forward"],
+    [{"with": [["readNetFromONNX", {"model": "small.onnx"}], ["setInput", "$blob"]]}, "forward", "scores"],
+    [{"with": [["readNetFromONNX", {"model": "small.onnx"}], ["setInput", "$blob", "image"]]}, "forward", {"names": ["scores", "mask"]}],
+    [{"with": [["readNetFromONNX", {"model": "small.onnx"}]]}, "getUnconnectedOutLayersNames"],
+    [{"with": [["readNetFromONNX", {"model": "two-inputs.onnx"}], ["setInput", [[1, 2, 3]], "left"], ["setInput", [[4, 5]], "right"]]}, "forward"],
+    [{"with": [["readNetFromTensorflow", {"model": "small.pb"}], ["setInput", "$blob8"]]}, "forward"],
+    [{"with": [["readNetFromTensorflow", {"model": "small.pb"}, {"model": "small.pbtxt"}], ["setInput", "$blob8"]]}, "forward"],
+    [{"with": [["readNetFromONNX", {"model": "largest.onnx"}], ["setInput", "$blob"]]}, "forward"],
+    [{"with": [["readNetFromTFLite", {"model": "small.tflite"}], ["setInput", "$blob8"]]}, "forward"],
+    [{"with": [["FaceDetectorYN_create", {"model": "faces.onnx"}, "", [64, 64], 0.3, 0.3, 50]]}, "detect", "$framed"],
+    ["setGet", ["FaceDetectorYN_create", {"model": "faces.onnx"}, "", [64, 64], 0.3, 0.3, 50], {"InputSize": [32, 40], "ScoreThreshold": 0.5, "NMSThreshold": 0.25, "TopK": 9}]
   ]
 }

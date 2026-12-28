@@ -1,12 +1,13 @@
-import { checkArgument, fits, fromOpenCV, items, toOpenCV, toPixels, toRows } from './convert.ts'
+import { checkArgument, fits, fromOpenCV, items, partOf, toLists, toOpenCV, toPixels } from './convert.ts'
 import { canRunOnGPU, canvasPass, planFor, type Plan } from './gpu-steps.ts'
 import { GPU, GPUProblem, OnGPU, type Shape } from './gpu.ts'
 import { classes } from './generated/signatures.ts'
-import { explain, outOfMemory, type Given } from './errors.ts'
+import { explain, howToPick, outOfMemory, type Given } from './errors.ts'
+import { explainModel, needsModels, runModelStep } from './models.ts'
 import { startOpenCV, type Mat, type OpenCV } from './opencv.ts'
 import { isPlainObject } from './plain-object.ts'
 import { signaturesOf } from './signature.ts'
-import type { Kept, RawPixels, Ref, Request, SavedArray, Step } from './types.ts'
+import type { Call, Kept, RawPixels, Ref, Request, SavedArray, Step } from './types.ts'
 
 /** What one step returned: images as Mats or on the GPU, lists of images as lists of Mats, objects as they are, the rest as plain values. */
 interface Result { values: unknown[]; bytes: number; learns?: boolean }
@@ -42,11 +43,13 @@ export class Engine {
   #gpu?: Promise<GPU | undefined>
   /** What the current step was given, to explain what is wrong with it. */
   #given: Given = []
+  /** The same, for steps about models. */
+  #args: unknown[] = []
   /** Images that are in OpenCV's memory as well as on the GPU. */
   #copies = new Map<Mat, OnGPU>()
 
-  static async start(): Promise<Engine> {
-    return new Engine(await startOpenCV())
+  static async start(options?: { withModels: boolean }): Promise<Engine> {
+    return new Engine(await startOpenCV(options))
   }
 
   private constructor({ cv, lastError }: Awaited<ReturnType<typeof startOpenCV>>) {
@@ -67,6 +70,8 @@ export class Engine {
         this.#remember(step, values)
         for (const { step: id } of refsIn(step)) this.#uses.set(id, this.#uses.get(id)! - 1)
       }
+      // This could be the whole file of a model.
+      this.#args = []
       current = want === 'pixels' ? 'toImageData' : want === 'saved' ? steps.at(-1)!.fn : 'toArray'
       return await this.#answer(want, ref)
     } catch (error) {
@@ -82,7 +87,8 @@ export class Engine {
       }
       if (!stopped) throw new Error(`${current}: ${(error as Error).message}`)
       const cause = this.#lastError() ?? reasonFor(error)
-      throw new Error(`${current}: ${explain(this.#cv, cause, this.#given)}`, { cause })
+      const problem = explainModel(current, cause, this.#args) ?? explain(this.#cv, cause, this.#given)
+      throw new Error(`${current}: ${problem}`, { cause })
     }
   }
 
@@ -111,9 +117,12 @@ export class Engine {
 
     this.#given = []
     await this.#bringBack(refsIn({ id, fn, args, calls }))
-    const values = args.map((arg) => this.#resolve(arg))
+    // While it opens a model, OpenCV needs about five times the size of the file.
+    this.#makeRoom(MEMORY - 5 * modelSize({ fn, args }))
+    const values = this.#args = await Promise.all(args.map(async (arg) => (arg instanceof Blob ? new Uint8Array(await arg.arrayBuffer()) : this.#resolve(arg))))
     if (fn === 'gray') return [this.#gray(values[0] as Mat)]
-    const results = known || this.#call(fn, values)
+    if (fn === 'at') return [partOf(this.#cv, values[0] as Mat, values.slice(1) as number[])]
+    const results = known || runModelStep(this.#cv, fn, values) || this.#call(fn, values)
     try {
       for (const call of calls) this.#call(call.fn, [results[0], ...call.args.map((arg) => this.#resolve(arg))])
     } catch (error) {
@@ -241,17 +250,23 @@ export class Engine {
     return index === undefined ? result.values[out] : (result.values[out] as unknown[])[index]
   }
 
-  #remember({ id, fn, args, calls, learns }: Step, values: unknown[]): void {
+  #remember({ id, fn, args, calls = [], learns }: Step, values: unknown[]): void {
     if (learns && this.#results.has(id)) return
     // An object also keeps some things about the images it was given. How much is a guess, because OpenCV doesn't tell.
-    const bytes = fn in classes
+    // Later on, a model takes up to twice the size of its file.
+    const bytes = 2 * modelSize({ fn, args }) + (fn in classes
       ? 2 ** 20 + 5 * this.#sizeOf(refsIn({ id, fn, args, calls }).map((ref) => this.#result(ref)))
-      : this.#sizeOf(values.flat())
+      : this.#sizeOf(values.flat()))
     this.#results.set(id, { values, bytes, learns })
     this.#bytes += bytes
-    for (const [oldId, old] of this.#results) {
-      if (this.#bytes <= MEMORY) break
-      if (!old.learns && !this.#uses.get(oldId)) this.#free(oldId)
+    this.#makeRoom(MEMORY)
+  }
+
+  /** Free the oldest results until the rest is small enough, except for what the current request needs. */
+  #makeRoom(limit: number): void {
+    for (const [id, { learns }] of this.#results) {
+      if (this.#bytes <= limit) break
+      if (!learns && !this.#uses.get(id)) this.#free(id)
     }
   }
 
@@ -291,7 +306,7 @@ export class Engine {
     if (want === 'pixels' && image instanceof OnGPU) return this.#pixelsOnGPU(image)
     if (want !== 'values') await this.#bringBack(want === 'saved' ? values.map((_, out) => ({ step: ref.step, out })) : [ref])
     if (want === 'pixels') return toPixels(this.#cv, this.#result(ref) as Mat)
-    if (want === 'numbers') return toRows(this.#cv, this.#result(ref) as Mat)
+    if (want === 'numbers') return toLists(this.#cv, this.#result(ref) as Mat)
     const isMat = (value: unknown): value is Mat => value instanceof this.#cv.Mat
     if (want === 'saved') return values.map((value) => (isMat(value) ? save(value) : Array.isArray(value) ? value.map((item) => (isMat(item) ? save(item) : item)) : value))
     return values.map((value): unknown => {
@@ -391,18 +406,21 @@ const isRef = (arg: unknown): arg is Ref => typeof arg === 'object' && arg !== n
 
 /** What is in a list, or in a group of settings. */
 const partsOf = (arg: unknown): unknown[] => (Array.isArray(arg) ? arg : isPlainObject(arg) ? Object.values(arg) : [])
+/** Bytes in the files of a model, if this step opens one. */
+const modelSize = ({ fn, args }: Call): number => (needsModels(fn) ? args.reduce((sum: number, arg) => sum + (arg instanceof Blob ? arg.size : 0), 0) : 0)
 
-const refsIn = ({ args, calls = [] }: Step): Ref[] =>
+export const refsIn = ({ args, calls = [] }: Step): Ref[] =>
   [args, ...calls.map((call) => call.args)].flat().flatMap((arg) => (isRef(arg) ? arg : partsOf(arg).filter(isRef)))
 
 /** Height, width and channels. Like in Python, a gray image has no number for its one channel. */
 function shapeOf(image: Mat | OnGPU): number[] {
   const [sizes, channels] = image instanceof OnGPU ? [[image.height, image.width], image.channels]
-    : [[image.rows, image.cols], image.channels()]
+    : [image.matSize.length > 2 ? image.matSize : [image.rows, image.cols], image.channels()]
   return channels > 1 ? [...sizes, channels] : sizes
 }
 
 function save(mat: Mat): SavedArray {
+  if (mat.matSize.length > 2) throw new Error(`this works on a picture, but the image has ${mat.matSize.join(' × ')} numbers. ${howToPick(mat)}`)
   return { pixels: new Blob([mat.data as Uint8Array<ArrayBuffer>]), rows: mat.rows, cols: mat.cols, type: mat.type() }
 }
 

@@ -3,6 +3,8 @@ import createOpenCV from './generated/opencv.js'
 export interface Mat {
   rows: number
   cols: number
+  /** The size of every dimension. With more than two of them, rows and cols are -1. */
+  matSize: number[]
   data: Uint8Array
   data8S: Int8Array
   data16U: Uint16Array
@@ -25,22 +27,30 @@ export interface Mat {
 /** The parts of OpenCV's JavaScript build used by name. Its other functions are called through their signatures. */
 export interface OpenCV {
   Mat: new (rows?: number, cols?: number, type?: number) => Mat
+  /** OpenCV's own small file system, in memory. */
+  FS: { writeFile(path: string, data: Uint8Array): void; unlink(path: string): void }
   exceptionFromPtr(pointer: number): { msg: string }
   [name: string]: any
 }
 
-let program: Promise<WebAssembly.Module> | undefined
+const programs = new Map<string, Promise<WebAssembly.Module>>()
 
-/** Get the program once, and use it again for every new start. */
-function getProgram(): Promise<WebAssembly.Module> {
-  program ??= download(new URL('./generated/opencv.wasm', import.meta.url))
-  program.catch(() => { program = undefined })
+/** Get a program once, and use it again for every new start. */
+function programFrom(url: URL): Promise<WebAssembly.Module> {
+  const program = programs.get(url.href) ?? download(url)
+  programs.set(url.href, program)
+  program.catch(() => programs.delete(url.href))
   return program
 }
 
-/** Start a new copy of OpenCV. `lastError` tells why it stopped, which its own error doesn't say. */
-export async function startOpenCV(): Promise<{ cv: OpenCV; lastError(): string | undefined }> {
-  const module = await getProgram()
+/**
+ * Start a new copy of OpenCV. `lastError` tells why it stopped, which its own error doesn't say.
+ * The one with models can also run neural networks, and is a larger download.
+ */
+export async function startOpenCV({ withModels = false } = {}): Promise<{ cv: OpenCV; lastError(): string | undefined }> {
+  const module = await programFrom(withModels
+    ? new URL('./generated/opencv-models.wasm', import.meta.url)
+    : new URL('./generated/opencv.wasm', import.meta.url))
   let thrown = 0
   const cv = await new Promise<OpenCV>((resolve, reject) => {
     const instantiateWasm = (imports: Record<string, Record<string, Function>>, use: (instance: WebAssembly.Instance) => void) => {

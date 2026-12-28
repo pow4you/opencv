@@ -88,6 +88,9 @@ export const signatures: Record<string, string[]> = {
   blendLinear: [
     'blendLinear src1:Mat src2:Mat weights1:Mat weights2:Mat >dst:Mat',
   ],
+  blobFromImage: [
+    'blobFromImage image:Mat scalefactor?:double size?:Size mean?:Scalar swapRB?:bool crop?:bool ddepth?:int -> Mat',
+  ],
   blur: [
     'blur src:Mat >dst:Mat ksize:Size anchor?:Point borderType?:int',
   ],
@@ -801,6 +804,36 @@ export const signatures: Record<string, string[]> = {
   'BarcodeDetector.detectAndDecodeWithType': [
     '.detectAndDecodeWithType self:BarcodeDetector img:Mat >decoded_info:StringVector >decoded_type:StringVector >points?:Mat -> bool',
   ],
+  FaceDetectorYN: [
+    '+FaceDetectorYN model:Model config:string input_size:Size score_threshold?:double nms_threshold?:double top_k?:int -> FaceDetectorYN',
+  ],
+  'FaceDetectorYN.detect': [
+    '.detect self:FaceDetectorYN image:Mat >faces:Mat -> int',
+  ],
+  'FaceDetectorYN.getInputSize': [
+    '.getInputSize self:FaceDetectorYN -> Size',
+  ],
+  'FaceDetectorYN.getNMSThreshold': [
+    '.getNMSThreshold self:FaceDetectorYN -> double',
+  ],
+  'FaceDetectorYN.getScoreThreshold': [
+    '.getScoreThreshold self:FaceDetectorYN -> double',
+  ],
+  'FaceDetectorYN.getTopK': [
+    '.getTopK self:FaceDetectorYN -> int',
+  ],
+  'FaceDetectorYN.setInputSize': [
+    '.setInputSize self:FaceDetectorYN inputSize:Size',
+  ],
+  'FaceDetectorYN.setNMSThreshold': [
+    '.setNMSThreshold self:FaceDetectorYN nmsThreshold:double',
+  ],
+  'FaceDetectorYN.setScoreThreshold': [
+    '.setScoreThreshold self:FaceDetectorYN scoreThreshold:double',
+  ],
+  'FaceDetectorYN.setTopK': [
+    '.setTopK self:FaceDetectorYN topK:int',
+  ],
   Dictionary: [
     '+Dictionary bytesList:ByteMat markerSize:int maxcorr:int -> Dictionary',
   ],
@@ -1139,6 +1172,7 @@ export const classes: Record<string, string> = {
   QRCodeDetector: 'QRCodeDetector',
   QRCodeDetectorAruco: 'QRCodeDetectorAruco',
   BarcodeDetector: 'barcode_BarcodeDetector',
+  FaceDetectorYN: 'FaceDetectorYN',
   Dictionary: 'aruco_Dictionary',
   Board: 'aruco_Board',
   GridBoard: 'aruco_GridBoard',

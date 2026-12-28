@@ -41,9 +41,20 @@ export class Image extends Made {
     return askFor('shape', this.recipe, this.ref) as Promise<number[]>
   }
 
-  /** The numbers, one list per row. Colors are in blue, green, red order. */
-  toArray(): Promise<number[][]> {
-    return askFor('numbers', this.recipe, this.ref) as Promise<number[][]>
+  /**
+   * The numbers, one list per row. Colors are in blue, green, red order. The result of a model can
+   * have more dimensions. Then it is lists in lists, like `toArray<number[][][]>()`.
+   */
+  toArray<T = number[][]>(): Promise<T> {
+    return askFor('numbers', this.recipe, this.ref) as Promise<T>
+  }
+
+  /**
+   * A part of the image, like square brackets in Python: `at(5)` is a row, and `at(0, 2)` is the
+   * third picture in the result of a model with 4 dimensions. Negative numbers count from the end.
+   */
+  at(...indexes: number[]): Image {
+    return new Image(newRecipe('at', [this, ...indexes]))
   }
 }
 export interface Image extends ImageMethods {}
