@@ -12,6 +12,7 @@
   "scripts": {
     "dev": "vite",
     "test": "tsc && node --test 'test/*.test.ts'",
+    "phone": "node scripts/phone.mjs",
     "generate": "node scripts/generate.mjs && node scripts/shrink.mjs"
   },
   "exports": "./src/index.ts"

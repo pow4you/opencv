@@ -92,7 +92,7 @@ const page = [[0, 0], [600, 0], [600, 800], [0, 800]]
 const flat = img.warpPerspective(cv.getPerspectiveTransform(corners, page), [600, 800])
 ```
 
-[demo/document.ts](demo/document.ts) has all of it, and a way to find the corners without a model. `/demo/document.html` on the demo server compares them. On its pictures, most of which are generated, OpenCV alone takes less than 0.05 seconds instead of 0.24 and is a few pixels more exact, but only if the page stands out from what's behind it. The model also finds a pale page on a pale table or a card in a hand, and it knows when there is no document. Together they are the best of both: the model finds the page, and OpenCV looks for its exact edges close to that. On 60 other generated pictures of about 1280 × 960, the farthest corner was typically 1.3 pixels off instead of 4.9, for a few more milliseconds. A thick dark frame around the page still fools the model, which then takes the inside of the frame.
+[demo/document.ts](demo/document.ts) has all of it, and a way to find the corners without a model. `/demo/document.html` on the demo server compares them. On its pictures, most of which are generated, OpenCV alone takes less than 0.05 seconds instead of 0.24 and is a few pixels more exact, but only if the page stands out from what's behind it. The model also finds a pale page on a pale table or a card in a hand, and it knows when there is no document. Together they are the best of both: the model finds the page, and OpenCV looks for its exact edges close to that. On 60 other generated pictures of about 1280 × 960, the farthest corner was typically 1.3 pixels off instead of 4.9, for a few more milliseconds. On an iPhone, all of it takes about 0.65 seconds for a photo of 12 megapixels. A thick dark frame around the page still fools the model, which then takes the inside of the frame.
 
 If a call is wrong, its promise fails with an error that says why. OpenCV's own words are in the error's `cause`.
 
@@ -123,6 +123,8 @@ The file is made from [an existing build](https://www.npmjs.com/package/@opencvj
 Pages that use a model get `opencv-models.wasm` as well, which has everything. It is 12.0 MB, and 3.5 MB with gzip or 2.6 MB with Brotli. The worker only asks for it when the first model is opened.
 
 Models run in the worker, but not on the GPU. One as large as MobileNet (17 MB) takes about 0.1 seconds for a picture on an Apple computer, where Python needs 0.01. Files up to about 200 MB fit in OpenCV's memory.
+
+Serve your page over `https`. iPhones open pages from `http` in a safer mode that never compiles WebAssembly, and OpenCV is then about 20 times slower. That also happens when you open your own computer's address on a phone. [Your own https page on your phone](docs/https-on-a-phone.md) explains why, and how to get `https` there.
 
 ## On the GPU
 
@@ -173,6 +175,7 @@ The pixels are exactly the same as those of the normal version, except for `bila
 - `npm run dev` opens the demo page.
 - `npm test` checks the types and compares every function and method with Python's answers.
 - `/test/gpu.html` on the demo server compares the GPU with the normal version and times both. Open it after changing `src/gpu.ts` or `src/gpu-steps.ts`, because `npm test` has no GPU.
+- `npm run phone` offers a page for phones on the same network, which finds a document in a photo again and again, and prints the address to open. It shows the times, and at which step the browser closed the page if it took too much memory. Photos stay on the phone. The phone warns about the certificate, because the script makes it itself. Nothing else of this project can be reached, and it stops with Ctrl+C.
 - `npm run generate` rewrites `src/generated` from the OpenCV build. What it can't work out by itself is in `scripts/corrections.mjs` and `scripts/classes.mjs`. Run it after using anything new from OpenCV in `src`, because `scripts/shrink.mjs` leaves out what isn't mentioned there.
 
 The comparison calls are in `test/parity/cases.json`, and the small models they use are made by `test/parity/models.py`. After changing them, record Python's answers again:

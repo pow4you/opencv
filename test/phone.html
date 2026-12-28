@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>opencv on a phone</title>
+    <link rel="stylesheet" href="../demo/style.css" />
+    <style>
+      .big, .file.big { display: block; box-sizing: border-box; width: 100%; margin: 1rem 0; padding: 1rem; text-align: center; font-size: 1.1rem; }
+      li { font-variant-numeric: tabular-nums; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>opencv on a phone</h1>
+      <p>Take a photo of a page or a receipt. It stays on this phone. Only the measured times go to the computer this page came from.</p>
+      <label class="file big">Take or choose a photo <input id="photo" type="file" accept="image/*" /></label>
+      <button id="sample" class="big">Use a sample picture</button>
+      <p id="status" role="status"></p>
+      <ol id="log"></ol>
+      <canvas id="found" role="img" aria-label="What was found" hidden></canvas>
+      <h2 id="flat-title" hidden>Straightened</h2>
+      <canvas id="flat" role="img" aria-label="The page, straightened" hidden></canvas>
+    </main>
+    <script type="module" src="./phone-page.ts"></script>
+  </body>
+</html>
